@@ -22,6 +22,7 @@ describe('AuthService', () => {
       delete: jest.Mock;
       deleteMany: jest.Mock;
     };
+    rolePermission: { findMany: jest.Mock };
   };
   let jwtService: { signAsync: jest.Mock };
 
@@ -55,6 +56,7 @@ describe('AuthService', () => {
         delete: jest.fn(),
         deleteMany: jest.fn(),
       },
+      rolePermission: { findMany: jest.fn().mockResolvedValue([]) },
     };
     jwtService = { signAsync: jest.fn().mockResolvedValue('signed-jwt') };
 
@@ -210,6 +212,42 @@ describe('AuthService', () => {
       await expect(
         service.logout(baseUser.id, 'unknown-token'),
       ).resolves.toBeUndefined();
+    });
+  });
+  describe('permissions in responses', () => {
+    const grants = [
+      { permission: { name: 'jobs:update' } },
+      { permission: { name: 'jobs:read' } },
+    ];
+
+    it('includes the role permissions (sorted) on login', async () => {
+      usersService.findByEmail.mockResolvedValue({
+        ...baseUser,
+        roleId: 'role-id',
+      });
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+      prisma.refreshToken.create.mockResolvedValue({});
+      prisma.user.update.mockResolvedValue({});
+      prisma.rolePermission.findMany.mockResolvedValue(grants);
+
+      const result = await service.login(dto);
+
+      expect(prisma.rolePermission.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { roleId: 'role-id' } }),
+      );
+      expect(result.user.permissions).toEqual(['jobs:read', 'jobs:update']);
+    });
+
+    it('getProfile returns the user with their role permissions', async () => {
+      prisma.rolePermission.findMany.mockResolvedValue(grants);
+      const user = { id: 'u1', roleId: 'role-id' } as never;
+
+      const profile = await service.getProfile(user);
+
+      expect(profile).toMatchObject({
+        id: 'u1',
+        permissions: ['jobs:read', 'jobs:update'],
+      });
     });
   });
 });

@@ -94,6 +94,7 @@ model User {
   deletedAt    DateTime?
   blogVersions BlogVersion[]
   auditLogs    AuditLog[]
+  jobs         Job[]
 
   @@map("users")
 }
@@ -220,9 +221,9 @@ model BlogFaq {
 // migration 20261111000000_enforce_unique_category_tag_names because Prisma
 // can't express expression indexes. Don't drop it when generating migrations.
 model Category {
-  id      String @id @default(uuid())
-  name    String
-  slug    String @unique
+  id          String  @id @default(uuid())
+  name        String
+  slug        String  @unique
   // Marketing headline shown on the public category page, distinct from
   // `name` (which is used as the small eyebrow/pill label everywhere else).
   heading     String?
@@ -313,6 +314,81 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Jobs (careers). Deliberately self-contained: no relation to Blog, Category,
+// Tag or Media — job postings and blog content must never share tables. The
+// only link back into the CMS is `createdBy` (who posted it).
+// ---------------------------------------------------------------------------
+
+enum JobStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+enum JobWorkMode {
+  ONSITE
+  HYBRID
+  REMOTE
+}
+
+enum JobEmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+}
+
+enum JobDepartment {
+  AI_ML
+  DEVOPS
+  UI_UX_DESIGN
+  MARKETING
+  OPERATIONS
+}
+
+model Job {
+  id          String @id @default(uuid())
+  createdById String
+
+  title String
+  slug  String @unique
+
+  department     JobDepartment
+  location       String
+  workMode       JobWorkMode
+  employmentType JobEmploymentType
+
+  // Whole years. experienceMin 0 means fresher-friendly; a null
+  // experienceMax means open-ended ("5+ years").
+  experienceMin Int
+  experienceMax Int?
+  openings      Int  @default(1)
+
+  // Markdown, like blog content.
+  description      String
+  responsibilities String[]
+  requirements     String[]
+  skills           String[]
+
+  status JobStatus @default(DRAFT)
+
+  // Set the first time the job is published; kept when it is later closed or
+  // reopened so the "posted on" date does not move.
+  publishedAt DateTime?
+  closingDate DateTime?
+  closedAt    DateTime?
+
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([status, closingDate])
+  @@map("jobs")
 }
 
 model Setting {

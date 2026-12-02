@@ -55,7 +55,10 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
-      user: safeUser,
+      user: {
+        ...safeUser,
+        permissions: await this.getPermissionNames(user.roleId),
+      },
     };
   }
 
@@ -91,8 +94,29 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
-      user: safeUser,
+      user: {
+        ...safeUser,
+        permissions: await this.getPermissionNames(user.roleId),
+      },
     };
+  }
+
+  // The current user plus what their role is allowed to do. The admin panel
+  // uses this to decide which workspace (content vs jobs) to show; it is only
+  // a UI hint — every request is still checked server-side by PermissionsGuard.
+  async getProfile(user: AuthenticatedUser) {
+    return {
+      ...user,
+      permissions: await this.getPermissionNames(user.roleId),
+    };
+  }
+
+  private async getPermissionNames(roleId: string): Promise<string[]> {
+    const grants = await this.prisma.rolePermission.findMany({
+      where: { roleId },
+      select: { permission: { select: { name: true } } },
+    });
+    return grants.map((grant) => grant.permission.name).sort();
   }
 
   async logout(userId: string, refreshToken: string): Promise<void> {

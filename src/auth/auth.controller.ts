@@ -75,10 +75,12 @@ export class AuthController {
   @Get('me')
   @ResponseMessage('Current user fetched successfully')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Get the currently authenticated user' })
+  @ApiOperation({
+    summary: 'Get the currently authenticated user and their permissions',
+  })
   @ApiResponse({ status: 200, description: 'Current user.' })
   @ApiResponse({ status: 401, description: 'Missing or invalid token.' })
   me(@CurrentUser() user: AuthenticatedUser) {
-    return user;
+    return this.authService.getProfile(user);
   }
 }

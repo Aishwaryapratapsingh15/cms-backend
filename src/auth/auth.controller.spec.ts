@@ -5,7 +5,12 @@ import type { AuthenticatedUser } from './interfaces/authenticated-user.interfac
 
 describe('AuthController', () => {
   let controller: AuthController;
-  let authService: { login: jest.Mock; refresh: jest.Mock; logout: jest.Mock };
+  let authService: {
+    login: jest.Mock;
+    refresh: jest.Mock;
+    logout: jest.Mock;
+    getProfile: jest.Mock;
+  };
 
   const user = { id: 'user-id', email: 'jane@example.com' } as AuthenticatedUser;
 
@@ -14,6 +19,7 @@ describe('AuthController', () => {
       login: jest.fn(),
       refresh: jest.fn(),
       logout: jest.fn().mockResolvedValue(undefined),
+      getProfile: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -29,8 +35,12 @@ describe('AuthController', () => {
   });
 
   describe('me', () => {
-    it('returns the current user injected by the guard/strategy', () => {
-      expect(controller.me(user)).toBe(user);
+    it('returns the current user together with their permissions', async () => {
+      const profile = { ...user, permissions: ['jobs:read'] };
+      authService.getProfile.mockResolvedValue(profile);
+
+      await expect(controller.me(user)).resolves.toBe(profile);
+      expect(authService.getProfile).toHaveBeenCalledWith(user);
     });
   });
 

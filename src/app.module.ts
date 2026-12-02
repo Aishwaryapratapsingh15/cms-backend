@@ -14,6 +14,7 @@ import { MediaModule } from './media/media.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { AuditModule } from './audit/audit.module';
 import { NewsletterModule } from './newsletter/newsletter.module';
+import { JobsModule } from './jobs/jobs.module';
 import { validate } from './config/env.validation';
 
 @Module({
@@ -33,6 +34,7 @@ import { validate } from './config/env.validation';
     DashboardModule,
     AuditModule,
     NewsletterModule,
+    JobsModule,
   ],
 })
 export class AppModule {}

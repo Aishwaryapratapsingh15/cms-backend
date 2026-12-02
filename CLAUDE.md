@@ -318,6 +318,31 @@ Production hardening is done — the final roadmap step:
 maintenance, not roadmap completion — re-read the rest of this file for the real
 current state before assuming anything is still open.
 
+## Jobs (careers) module
+
+`src/jobs/` — job postings for the careers page. **Deliberately self-contained**: its own
+tables (`jobs`, enums `JobStatus`/`JobWorkMode`/`JobEmploymentType`/`JobDepartment`), its own
+`jobs:*` permissions, no relation to Blog/Category/Tag/Media. Don't join the two worlds.
+- Permissions: `jobs:create|read|update|delete` (no `jobs:publish` — publishing is just an
+  update). Seeded to the new `HR` role **only**. `ADMIN`, `EDITOR` and `AUTHOR` get no `jobs:*`, and
+  `HR` gets no blogs/categories/tags/media/users/audit/dashboard — no account holds both
+  panels, not even `ADMIN` (who can still create `HR` users via `users:create`). Strict
+  separation is a product requirement — keep it when touching `seed/seed.ts`.
+- Public (no auth): `GET /jobs/public` (filters: `search`, `department`, `workMode`,
+  `employmentType`) and `GET /jobs/slug/:slug`. Only `PUBLISHED` jobs whose `closingDate` is
+  null or in the future are visible; this is checked at read time, not just by the scheduler.
+  Public responses omit `createdBy`/`status`/audit fields.
+- Status: `DRAFT`/`PUBLISHED`/`CLOSED`. `publishedAt` is stamped once and kept on
+  close/reopen; publishing with a past `closingDate` is a 400. `JobsScheduler` (every
+  minute) closes `PUBLISHED` jobs past their `closingDate` and writes a system `CLOSE` audit
+  entry. A date-only `closingDate` means end of that day (UTC).
+- `GET /auth/me`, login and refresh now also return `permissions: string[]` (the role's
+  grants) so the admin UI can pick the content vs jobs workspace. UI hint only — the guard
+  still checks every request.
+- Migration `20261201000000_add_jobs` was generated offline (`prisma migrate diff`) because
+  the local DB credentials in `.env` were rejected; apply with `npx prisma migrate deploy`
+  and then re-run `npm run seed` to create the `HR` role and the `jobs:*` grants.
+
 ## Working Conventions
 
 - When implementing a feature: briefly state the architecture, then DTO → Controller →

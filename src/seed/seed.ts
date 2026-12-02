@@ -48,6 +48,17 @@ const MEDIA_PERMISSIONS = [
   'media:delete',
 ] as const;
 
+// Jobs are a completely separate panel from the blog/content side, on purpose:
+// no blogs:* grant implies any jobs:* grant or vice versa, and NO account holds
+// both — not even ADMIN. Only the HR role gets these. There is no jobs:publish:
+// HR publishes directly, so publishing is just a jobs:update.
+const JOB_PERMISSIONS = [
+  'jobs:create',
+  'jobs:read',
+  'jobs:update',
+  'jobs:delete',
+] as const;
+
 const DASHBOARD_PERMISSIONS = ['dashboard:read'] as const;
 
 const AUDIT_PERMISSIONS = ['audit:read'] as const;
@@ -58,15 +69,23 @@ const ALL_PERMISSIONS = [
   ...TAG_PERMISSIONS,
   ...BLOG_PERMISSIONS,
   ...MEDIA_PERMISSIONS,
+  ...JOB_PERMISSIONS,
   ...DASHBOARD_PERMISSIONS,
   ...AUDIT_PERMISSIONS,
 ] as const;
 
-const ROLE_PERMISSIONS: Record<'ADMIN' | 'EDITOR' | 'AUTHOR', readonly string[]> = {
+const ROLE_PERMISSIONS: Record<
+  'ADMIN' | 'EDITOR' | 'AUTHOR' | 'HR',
+  readonly string[]
+> = {
+  // ADMIN gets every permission *except* jobs:* — the jobs panel belongs to HR
+  // alone. (ADMIN can still create HR accounts via users:create.)
   // ADMIN alone gets audit:read — audit logs are a security/oversight concern,
   // not content, so this is a deliberate exception to EDITOR otherwise getting
   // full access everywhere else.
-  ADMIN: ALL_PERMISSIONS,
+  ADMIN: ALL_PERMISSIONS.filter(
+    (name) => !(JOB_PERMISSIONS as readonly string[]).includes(name),
+  ),
   // EDITOR's own description is "Can manage content" — full access to content
   // resources (categories/tags/blogs/media) plus dashboard visibility, but only
   // read access to user management, and no access to the audit log.
@@ -97,6 +116,11 @@ const ROLE_PERMISSIONS: Record<'ADMIN' | 'EDITOR' | 'AUTHOR', readonly string[]>
     'media:read',
     'dashboard:read',
   ],
+  // HR manages job postings and nothing else: no blogs/categories/tags/media,
+  // no users, no audit, and no dashboard (it only shows blog statistics). The
+  // content roles above (ADMIN/EDITOR/AUTHOR) get no jobs:* grant either, so
+  // the two panels are fully separate: no account spans both.
+  HR: [...JOB_PERMISSIONS],
 };
 
 async function main() {
@@ -127,6 +151,15 @@ async function main() {
     },
   });
 
+  const hrRole = await prisma.role.upsert({
+    where: { name: 'HR' },
+    update: {},
+    create: {
+      name: 'HR',
+      description: 'Can manage job postings',
+    },
+  });
+
   const permissions = await Promise.all(
     ALL_PERMISSIONS.map((name) =>
       prisma.permission.upsert({
@@ -140,7 +173,12 @@ async function main() {
     permissions.map((permission) => [permission.name, permission.id]),
   );
 
-  const roleByName = { ADMIN: adminRole, EDITOR: editorRole, AUTHOR: authorRole };
+  const roleByName = {
+    ADMIN: adminRole,
+    EDITOR: editorRole,
+    AUTHOR: authorRole,
+    HR: hrRole,
+  };
 
   for (const [roleName, permissionNames] of Object.entries(
     ROLE_PERMISSIONS,
