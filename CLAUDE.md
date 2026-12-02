@@ -332,6 +332,7 @@ tables (`jobs`, enums `JobStatus`/`JobWorkMode`/`JobEmploymentType`/`JobDepartme
   `employmentType`) and `GET /jobs/slug/:slug`. Only `PUBLISHED` jobs whose `closingDate` is
   null or in the future are visible; this is checked at read time, not just by the scheduler.
   Public responses omit `createdBy`/`status`/audit fields.
+- Content lists (`responsibilities`, `requirements`, `goodToHave`, `skills`) are trimmed, blank-stripped and case-insensitively de-duplicated on save; `goodToHave` is the nice-to-have list, kept separate from the must-have `requirements`.
 - Status: `DRAFT`/`PUBLISHED`/`CLOSED`. `publishedAt` is stamped once and kept on
   close/reopen; publishing with a past `closingDate` is a 400. `JobsScheduler` (every
   minute) closes `PUBLISHED` jobs past their `closingDate` and writes a system `CLOSE` audit
@@ -339,7 +340,7 @@ tables (`jobs`, enums `JobStatus`/`JobWorkMode`/`JobEmploymentType`/`JobDepartme
 - `GET /auth/me`, login and refresh now also return `permissions: string[]` (the role's
   grants) so the admin UI can pick the content vs jobs workspace. UI hint only — the guard
   still checks every request.
-- Migration `20261201000000_add_jobs` was generated offline (`prisma migrate diff`) because
+- Migrations `20261201000000_add_jobs` and `20261202000000_add_job_good_to_have` were generated offline (`prisma migrate diff`) because
   the local DB credentials in `.env` were rejected; apply with `npx prisma migrate deploy`
   and then re-run `npm run seed` to create the `HR` role and the `jobs:*` grants.
 

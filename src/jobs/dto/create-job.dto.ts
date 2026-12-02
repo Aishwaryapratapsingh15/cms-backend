@@ -113,6 +113,18 @@ export class CreateJobDto {
 
   @ApiPropertyOptional({
     type: [String],
+    description:
+      'Nice-to-have extras, separate from the must-have requirements. One bullet per item.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MaxLength(500, { each: true })
+  goodToHave?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
     example: ['React', 'Node.js', 'AWS'],
   })
   @IsOptional()

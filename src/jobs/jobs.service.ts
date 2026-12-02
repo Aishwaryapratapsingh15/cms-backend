@@ -94,6 +94,7 @@ export class JobsService {
         description,
         responsibilities: cleanList(dto.responsibilities ?? []),
         requirements: cleanList(dto.requirements ?? []),
+        goodToHave: cleanList(dto.goodToHave ?? []),
         skills: cleanList(dto.skills ?? []),
         closingDate,
         ...statusFields,
@@ -214,6 +215,7 @@ export class JobsService {
         requirements: dto.requirements
           ? cleanList(dto.requirements)
           : undefined,
+        goodToHave: dto.goodToHave ? cleanList(dto.goodToHave) : undefined,
         skills: dto.skills ? cleanList(dto.skills) : undefined,
         closingDate,
         ...statusFields,
@@ -442,6 +444,7 @@ export class JobsService {
       description: job.description,
       responsibilities: job.responsibilities,
       requirements: job.requirements,
+      goodToHave: job.goodToHave,
       skills: job.skills,
       publishedAt: job.publishedAt,
       closingDate: job.closingDate,

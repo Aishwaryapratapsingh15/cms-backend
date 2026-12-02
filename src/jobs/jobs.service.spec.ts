@@ -63,6 +63,7 @@ describe('JobsService', () => {
     description: 'Build great things.',
     responsibilities: [],
     requirements: [],
+    goodToHave: [],
     skills: [],
     status: JobStatus.DRAFT,
     publishedAt: null,
@@ -171,6 +172,7 @@ describe('JobsService', () => {
         baseDto({
           skills: [' React ', 'react', '', 'Node.js'],
           responsibilities: ['  Lead the team  ', '   '],
+          goodToHave: [' Kubernetes ', 'kubernetes', ''],
         }),
         actor,
       );
@@ -179,6 +181,7 @@ describe('JobsService', () => {
       expect(data.skills).toEqual(['React', 'Node.js']);
       expect(data.responsibilities).toEqual(['Lead the team']);
       expect(data.requirements).toEqual([]);
+      expect(data.goodToHave).toEqual(['Kubernetes']);
     });
 
     it('stamps publishedAt when created as PUBLISHED', async () => {
