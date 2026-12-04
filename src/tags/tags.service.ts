@@ -10,7 +10,7 @@ import { CreateTagDto } from './dto/create-tag.dto';
 import { UpdateTagDto } from './dto/update-tag.dto';
 import { ListTagsQueryDto } from './dto/list-tags-query.dto';
 import { generateUniqueSlug, slugify } from '../common/utils/slug.util';
-import { normalizeName } from '../common/utils/name.util';
+import { normalizeTagName } from '../common/utils/name.util';
 
 const FOREIGN_KEY_CONSTRAINT_ERROR = 'P2003';
 const UNIQUE_CONSTRAINT_ERROR = 'P2002';
@@ -20,7 +20,7 @@ export class TagsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(dto: CreateTagDto) {
-    const name = normalizeName(dto.name);
+    const name = normalizeTagName(dto.name);
     await this.assertNameAvailable(name);
     const slug = await this.resolveSlug(name, dto.slug);
 
@@ -83,7 +83,7 @@ export class TagsService {
       throw new NotFoundException('Tag not found.');
     }
 
-    const name = dto.name !== undefined ? normalizeName(dto.name) : undefined;
+    const name = dto.name !== undefined ? normalizeTagName(dto.name) : undefined;
     if (name !== undefined) {
       await this.assertNameAvailable(name, id);
     }
@@ -174,14 +174,16 @@ export class TagsService {
     name: string,
     excludeId?: string,
   ): Promise<void> {
-    const clash = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT "id" FROM "tags"
+    const clash = await this.prisma.$queryRaw<{ name: string; slug: string }[]>`
+      SELECT "name", "slug" FROM "tags"
       WHERE lower("name") = lower(${name})
       ${excludeId ? Prisma.sql`AND "id" <> ${excludeId}` : Prisma.empty}
       LIMIT 1`;
 
     if (clash.length > 0) {
-      throw new ConflictException('Tag already exists.');
+      throw new ConflictException(
+        `Tag already exists. Existing tag: "${clash[0].name}" (slug: ${clash[0].slug}).`,
+      );
     }
   }
 
