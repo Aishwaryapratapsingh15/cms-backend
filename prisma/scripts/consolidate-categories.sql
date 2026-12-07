@@ -170,15 +170,15 @@ WHERE id IN (SELECT id FROM resolved
              WHERE final_name IS NULL OR lower(name) <> lower(final_name));
 
 -- Canonical spelling for categories that already exist under a final name.
-UPDATE categories c SET name = r.final_name
+UPDATE categories c SET name = r.final_name, "updatedAt" = now()
 FROM resolved r
 WHERE r.id = c.id AND lower(r.name) = lower(r.final_name) AND c.name <> r.final_name;
 
 -- Create any final categories that don't exist yet.
-INSERT INTO categories (id, name, slug, "createdAt")
+INSERT INTO categories (id, name, slug, "createdAt", "updatedAt")
 SELECT gen_random_uuid()::text, f.name,
        trim(both '-' from regexp_replace(lower(f.name), '[^a-z0-9]+', '-', 'g')),
-       now()
+       now(), now()
 FROM final_cats f
 WHERE NOT EXISTS (SELECT 1 FROM categories c WHERE lower(c.name) = lower(f.name));
 
