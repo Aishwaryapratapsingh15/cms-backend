@@ -124,6 +124,17 @@ export class CreateJobDto {
   goodToHave?: string[];
 
   @ApiPropertyOptional({
+    nullable: true,
+    example: 'Send your CV to **hr@example.com**',
+    description:
+      'Note for applicants, e.g. where to send the CV or a contact number. **text** marks bold. Blank or null clears it.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string | null;
+
+  @ApiPropertyOptional({
     type: [String],
     example: ['React', 'Node.js', 'AWS'],
   })

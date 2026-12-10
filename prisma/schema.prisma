@@ -378,6 +378,9 @@ model Job {
   // Nice-to-have extras, separate from the must-haves in `requirements`.
   goodToHave       String[] @default([])
   skills           String[]
+  // Free text for applicants (where to send the CV, a contact number).
+  // Plain lines; **text** marks bold, like the list items.
+  note             String?
 
   status JobStatus @default(DRAFT)
 
