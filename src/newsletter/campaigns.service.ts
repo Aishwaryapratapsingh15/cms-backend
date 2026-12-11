@@ -7,6 +7,10 @@ import {
 } from '@nestjs/common';
 import { CampaignStatus, DeliveryStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { withUnsubscribeUrl } from './campaign-template.util';
+import { hasBlocks } from './render-email';
+import { parseBlocks, parseSettings } from './blocks/blocks.validator';
+import { PreviewCampaignDto } from './dto/preview-campaign.dto';
 import { ACTIVE_SUBSCRIBER_WHERE } from './subscriber-state.util';
 import { CampaignMailer } from './campaign-mailer.service';
 import { CreateCampaignDto } from './dto/create-campaign.dto';
@@ -27,6 +31,10 @@ const CAMPAIGN_SELECT = {
   createdAt: true,
   updatedAt: true,
   createdBy: { select: { id: true, fullName: true } },
+  blocks: true,
+  settings: true,
+  templateId: true,
+  template: { select: { id: true, name: true } },
 } satisfies Prisma.NewsletterCampaignSelect;
 
 type DeliveryCounts = Record<DeliveryStatus, number> & {
@@ -56,13 +64,27 @@ export class CampaignsService {
     private readonly mailer: CampaignMailer,
   ) {}
 
-  create(dto: CreateCampaignDto, userId: string) {
+  async create(dto: CreateCampaignDto, userId: string) {
+    const templateId = await this.resolveTemplateId(dto.templateId);
+    const layout = this.resolveLayout(dto.blocks, dto.settings);
+    const content = dto.content?.trim() ?? '';
+    if (!layout && !content) {
+      throw new BadRequestException(
+        'Write some content, or build the email from blocks.',
+      );
+    }
+
     return this.prisma.newsletterCampaign.create({
       data: {
         subject: dto.subject,
         preheader: dto.preheader || null,
-        content: dto.content,
+        content: layout ? content : (dto.content as string),
+        ...(layout && {
+          blocks: layout.blocks as unknown as Prisma.InputJsonValue,
+          settings: layout.settings as unknown as Prisma.InputJsonValue,
+        }),
         createdById: userId,
+        templateId,
       },
       select: CAMPAIGN_SELECT,
     });
@@ -83,7 +105,12 @@ export class CampaignsService {
         take: limit,
         orderBy: { [sortBy]: sortOrder },
         // The list doesn't need every body; the detail view does.
-        select: { ...CAMPAIGN_SELECT, content: false },
+        select: {
+          ...CAMPAIGN_SELECT,
+          content: false,
+          blocks: false,
+          settings: false,
+        },
       }),
       this.prisma.newsletterCampaign.count({ where }),
     ]);
@@ -121,6 +148,38 @@ export class CampaignsService {
       );
     }
 
+    const templateId =
+      dto.templateId === undefined
+        ? undefined
+        : await this.resolveTemplateId(dto.templateId);
+
+    // blocks: undefined = leave the layout alone; null/[] = back to markdown mode.
+    let layoutData: Prisma.NewsletterCampaignUpdateManyMutationInput = {};
+    let blocksAfter: unknown = campaign.blocks;
+    if (dto.blocks !== undefined) {
+      const layout = this.resolveLayout(dto.blocks, dto.settings);
+      blocksAfter = layout?.blocks ?? null;
+      layoutData = layout
+        ? {
+            blocks: layout.blocks as unknown as Prisma.InputJsonValue,
+            settings: layout.settings as unknown as Prisma.InputJsonValue,
+          }
+        : { blocks: Prisma.DbNull, settings: Prisma.DbNull };
+    } else if (dto.settings !== undefined && hasBlocks(campaign.blocks)) {
+      layoutData = {
+        settings: parseSettings(
+          dto.settings,
+        ) as unknown as Prisma.InputJsonValue,
+      };
+    }
+
+    const contentAfter = dto.content ?? campaign.content;
+    if (!hasBlocks(blocksAfter) && !contentAfter.trim()) {
+      throw new BadRequestException(
+        'Write some content, or build the email from blocks.',
+      );
+    }
+
     // Guarded on status so an edit can't slip in after a concurrent send began.
     const { count } = await this.prisma.newsletterCampaign.updateMany({
       where: { id, status: CampaignStatus.DRAFT },
@@ -130,6 +189,8 @@ export class CampaignsService {
           preheader: dto.preheader || null,
         }),
         ...(dto.content !== undefined && { content: dto.content }),
+        ...layoutData,
+        ...(templateId !== undefined && { templateId }),
       },
     });
     if (count === 0) {
@@ -159,6 +220,37 @@ export class CampaignsService {
     if (count === 0) {
       throw new ConflictException('Campaign can no longer be deleted.');
     }
+  }
+
+  // Exactly what a recipient's mail looks like, with an inert unsubscribe link.
+  async preview(id: string): Promise<{ html: string }> {
+    const campaign = await this.requireCampaign(id);
+    const rendered = this.mailer.render(campaign);
+    return { html: withUnsubscribeUrl(rendered, '#').html };
+  }
+
+  // Renders work in progress (nothing is saved), so the designer can show a
+  // live preview while someone is still editing.
+  async previewDraft(dto: PreviewCampaignDto): Promise<{ html: string }> {
+    const layout = this.resolveLayout(dto.blocks, dto.settings);
+    let template: Awaited<
+      ReturnType<typeof this.prisma.newsletterTemplate.findUnique>
+    > = null;
+    if (!layout && dto.templateId) {
+      template = await this.prisma.newsletterTemplate.findUnique({
+        where: { id: dto.templateId },
+      });
+    }
+
+    const rendered = this.mailer.render({
+      subject: dto.subject?.trim() || '(no subject)',
+      preheader: dto.preheader,
+      content: dto.content ?? '',
+      template,
+      blocks: layout?.blocks,
+      settings: layout?.settings,
+    });
+    return { html: withUnsubscribeUrl(rendered, '#').html };
   }
 
   async sendTest(id: string, email: string): Promise<void> {
@@ -316,9 +408,38 @@ export class CampaignsService {
     });
   }
 
+  // Empty/absent blocks mean "not a designer campaign". Anything else is
+  // validated field by field and a 400 names the offending path.
+  private resolveLayout(
+    blocks: unknown[] | null | undefined,
+    settings: Record<string, unknown> | null | undefined,
+  ) {
+    if (!blocks || blocks.length === 0) {
+      return null;
+    }
+    return { blocks: parseBlocks(blocks), settings: parseSettings(settings) };
+  }
+
+  // undefined/''/null all mean "no template"; anything else must exist.
+  private async resolveTemplateId(
+    templateId: string | null | undefined,
+  ): Promise<string | null> {
+    if (!templateId) {
+      return null;
+    }
+    const exists = await this.prisma.newsletterTemplate.count({
+      where: { id: templateId },
+    });
+    if (exists === 0) {
+      throw new BadRequestException('The chosen template does not exist.');
+    }
+    return templateId;
+  }
+
   private async requireCampaign(id: string) {
     const campaign = await this.prisma.newsletterCampaign.findUnique({
       where: { id },
+      include: { template: true },
     });
     if (!campaign) {
       throw new NotFoundException('Campaign not found.');

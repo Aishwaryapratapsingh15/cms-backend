@@ -147,7 +147,15 @@ export class CampaignSender {
     const [campaigns, subscribers] = await Promise.all([
       this.prisma.newsletterCampaign.findMany({
         where: { id: { in: campaignIds } },
-        select: { id: true, subject: true, preheader: true, content: true },
+        select: {
+          id: true,
+          subject: true,
+          preheader: true,
+          content: true,
+          blocks: true,
+          settings: true,
+          template: true,
+        },
       }),
       this.prisma.newsletterSubscriber.findMany({
         where: { id: { in: subscriberIds } },

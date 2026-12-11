@@ -402,6 +402,28 @@ without being able to mail the list.
 - `TRUST_PROXY` (hops, optional) sets Express `trust proxy` in `main.ts`; without it behind nginx the
   throttler and audit log see only the proxy IP. Left unset by default on purpose (spoofable if the app
   is directly exposed).
+- **Templates** (`NewsletterTemplate`, `/newsletter/templates`, `newsletter:read|manage`): reusable look —
+  header image (+alt, +link), accent colour, optional footer image/text, and a markdown `contentStarter`
+  the admin drops into the editor. Deliberately **structured fields, not raw HTML**, so a template can't
+  inject markup into mail for the whole list; `renderCampaign` still re-validates (https-only URLs, `#rrggbb`
+  colour) at render time. `Campaign.templateId` is optional (null = plain layout, FK `SET NULL`);
+  templates are rendered at send time, so editing one affects unsent campaigns. Delete is blocked (409)
+  only while a SCHEDULED/SENDING campaign uses it. `GET campaigns/:id/preview` and
+  `GET templates/:id/preview` return rendered HTML (admin shows it in a sandboxed iframe).
+- **Block designer** (`src/newsletter/blocks/`): a campaign (or template) can carry `blocks` + `settings`
+  JSON instead of markdown — ordered, typed blocks (header, text, heading, card, stats, image, button,
+  divider, spacer, footer) the admin adds, drags into order and fills in. Same principle as templates:
+  **structured fields, never raw HTML**. `parseBlocks()` is the only way in (writes *and* every render
+  re-validate): https-only images, http(s)/mailto/tel links, hex colours, size/length caps, control
+  characters rejected (one is an internal placeholder), 400 messages name the path (`blocks[2].imageUrl ...`).
+  Deliberately lenient for drafts: blank list rows are dropped, an image/button without a URL is skipped.
+  `renderBlocks()` always appends the unsubscribe row itself, so it can't be deleted from a layout, and
+  open/click tracking and the `{{UNSUBSCRIBE_URL}}` substitution work unchanged on its output. All rendering
+  goes through `renderEmail()` (blocks if present, else markdown+template). `POST /newsletter/campaigns/preview`
+  renders unsaved work for the admin's live preview. A template's `blocks` are only a starting point:
+  the designer copies them into the campaign. `content` is `''` for block campaigns. Images are hosted URLs
+  (Media), never inline base64 (Gmail/Outlook block or clip it). No per-recipient personalisation yet
+  (subscribers only have an email address).
 - Not built: bounce-provider-specific webhook adapters, per-link click reports, unsubscribe feedback.
 
 ## Working Conventions

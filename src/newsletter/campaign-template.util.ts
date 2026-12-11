@@ -42,7 +42,7 @@ markdown.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return defaultLinkOpen(tokens, idx, options, env, self);
 };
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -75,14 +75,70 @@ export interface RenderedCampaign {
   text: string;
 }
 
+// The look of a campaign. Every field is optional/nullable: no template (or a
+// bare one) renders the plain default layout.
+export interface RenderTemplate {
+  headerImageUrl?: string | null;
+  headerImageAlt?: string | null;
+  headerLinkUrl?: string | null;
+  accentColor?: string | null;
+  footerImageUrl?: string | null;
+  footerText?: string | null;
+}
+
 export interface RenderInput {
   subject: string;
   preheader?: string | null;
   content: string;
+  template?: RenderTemplate | null;
+}
+
+const DEFAULT_ACCENT = '#18181b';
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+// Template values come from an admin form, so they are re-validated here as the
+// last line of defence before being written into mail for the whole list: only
+// https URLs, only a plain hex colour, everything else HTML-escaped.
+function httpsUrl(value: string | null | undefined): string | null {
+  const url = value?.trim();
+  return url && /^https:\/\//i.test(url) ? url : null;
+}
+
+function imageTag(
+  url: string,
+  alt: string | null | undefined,
+  link?: string | null,
+): string {
+  const img = `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt?.trim() ?? '')}" width="600" style="display:block;width:100%;max-width:600px;height:auto;border:0;">`;
+  return link ? `<a href="${escapeHtml(link)}">${img}</a>` : img;
+}
+
+function footerTextHtml(text: string): string {
+  return escapeHtml(text.trim()).replace(/\r?\n/g, '<br>');
 }
 
 // The output still contains UNSUBSCRIBE_URL_PLACEHOLDER; call withUnsubscribeUrl().
 export function renderCampaign(input: RenderInput): RenderedCampaign {
+  const template = input.template ?? null;
+  const accent =
+    template?.accentColor && HEX_COLOR.test(template.accentColor)
+      ? template.accentColor
+      : DEFAULT_ACCENT;
+  const headerImage = httpsUrl(template?.headerImageUrl);
+  const footerImage = httpsUrl(template?.footerImageUrl);
+  const footerText = template?.footerText?.trim() || '';
+
+  const headerHtml = headerImage
+    ? `<tr><td style="font-size:0;line-height:0;border-radius:8px 8px 0 0;overflow:hidden;">${imageTag(headerImage, template?.headerImageAlt, httpsUrl(template?.headerLinkUrl))}</td></tr>\n`
+    : '';
+  const accentBar = `<tr><td style="height:4px;line-height:4px;font-size:0;background:${accent};">&nbsp;</td></tr>\n`;
+  const footerImageHtml = footerImage
+    ? `<tr><td style="font-size:0;line-height:0;">${imageTag(footerImage, '')}</td></tr>\n`
+    : '';
+  const footerTextHtmlBlock = footerText
+    ? `<br><br>${footerTextHtml(footerText)}`
+    : '';
+
   const body = markdownToSafeHtml(input.content);
   const preheader = input.preheader
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(input.preheader)}</div>`
@@ -94,18 +150,19 @@ export function renderCampaign(input: RenderInput): RenderedCampaign {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(input.subject)}</title>
+<style>a{color:${accent};}</style>
 </head>
 <body style="margin:0;padding:0;background:#f4f4f5;">
 ${preheader}
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f4f5;padding:24px 0;">
 <tr><td align="center">
 <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:8px;">
-<tr><td style="padding:32px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#18181b;">
+${headerHtml}${accentBar}<tr><td style="padding:32px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#18181b;">
 ${body}
 </td></tr>
-<tr><td style="padding:16px 32px 32px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#71717a;border-top:1px solid #e4e4e7;">
+${footerImageHtml}<tr><td style="padding:16px 32px 32px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#71717a;border-top:1px solid #e4e4e7;">
 You are receiving this email because you subscribed to our newsletter.<br>
-<a href="${UNSUBSCRIBE_URL_PLACEHOLDER}" style="color:#71717a;">Unsubscribe</a>
+<a href="${UNSUBSCRIBE_URL_PLACEHOLDER}" style="color:#71717a;">Unsubscribe</a>${footerTextHtmlBlock}
 </td></tr>
 </table>
 </td></tr>
@@ -113,7 +170,7 @@ You are receiving this email because you subscribed to our newsletter.<br>
 </body>
 </html>`;
 
-  const text = `${markdownToPlainText(input.content)}\n\n--\nYou are receiving this email because you subscribed to our newsletter.\nUnsubscribe: ${UNSUBSCRIBE_URL_PLACEHOLDER}\n`;
+  const text = `${markdownToPlainText(input.content)}\n\n--\nYou are receiving this email because you subscribed to our newsletter.\nUnsubscribe: ${UNSUBSCRIBE_URL_PLACEHOLDER}\n${footerText ? `\n${footerText}\n` : ''}`;
 
   return { html, text };
 }

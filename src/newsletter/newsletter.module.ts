@@ -7,6 +7,8 @@ import { CampaignMailer } from './campaign-mailer.service';
 import { CampaignSender } from './campaign-sender.service';
 import { NewsletterScheduler } from './newsletter.scheduler';
 import { MailService } from './mail/mail.service';
+import { TemplatesController } from './templates.controller';
+import { TemplatesService } from './templates.service';
 import { BlogAnnouncer } from './blog-announcer.service';
 import { NewsletterTrackingController } from './tracking.controller';
 import { NewsletterTrackingService } from './tracking.service';
@@ -17,6 +19,7 @@ import { BounceWebhookGuard } from './bounce-webhook.guard';
     NewsletterController,
     CampaignsController,
     NewsletterTrackingController,
+    TemplatesController,
   ],
   providers: [
     NewsletterService,
@@ -26,6 +29,7 @@ import { BounceWebhookGuard } from './bounce-webhook.guard';
     NewsletterScheduler,
     MailService,
     BlogAnnouncer,
+    TemplatesService,
     NewsletterTrackingService,
     BounceWebhookGuard,
   ],

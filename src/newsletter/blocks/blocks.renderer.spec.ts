@@ -1,0 +1,215 @@
+import { parseBlocks, parseSettings } from './blocks.validator';
+import { renderBlocks } from './blocks.renderer';
+import { renderEmail } from '../render-email';
+import {
+  UNSUBSCRIBE_URL_PLACEHOLDER,
+  withUnsubscribeUrl,
+} from '../campaign-template.util';
+
+function render(raw: unknown[], settings: unknown = undefined) {
+  return renderBlocks({
+    subject: 'Subj <1>',
+    preheader: 'Pre "view"',
+    blocks: parseBlocks(raw),
+    settings: parseSettings(settings),
+  });
+}
+
+describe('renderBlocks', () => {
+  it('always ends with an unsubscribe link, even for an empty layout', () => {
+    for (const blocks of [[], [{ type: 'divider' }]]) {
+      const { html, text } = render(blocks);
+      expect(html).toContain(UNSUBSCRIBE_URL_PLACEHOLDER);
+      expect(html.lastIndexOf(UNSUBSCRIBE_URL_PLACEHOLDER)).toBeGreaterThan(
+        html.lastIndexOf('<tr>') - 1,
+      );
+      expect(text).toContain(`Unsubscribe: ${UNSUBSCRIBE_URL_PLACEHOLDER}`);
+    }
+  });
+
+  it('keeps blocks in the order they were given', () => {
+    const { html } = render([
+      { type: 'text', markdown: 'FIRST' },
+      { type: 'heading', title: 'SECOND' },
+      { type: 'button', text: 'THIRD', url: 'https://a.test' },
+    ]);
+
+    expect(html.indexOf('FIRST')).toBeLessThan(html.indexOf('SECOND'));
+    expect(html.indexOf('SECOND')).toBeLessThan(html.indexOf('THIRD'));
+  });
+
+  it('escapes every piece of editor-supplied text', () => {
+    const evil = '<script>alert(1)</script>"\'&';
+    const { html } = render([
+      {
+        type: 'heading',
+        title: evil,
+        linkText: evil,
+        linkUrl: 'https://a.test',
+      },
+      {
+        type: 'card',
+        title: evil,
+        description: evil,
+        tags: [evil],
+        imageUrl: 'https://cdn.test/i.png',
+        imageAlt: evil,
+      },
+      { type: 'stats', title: evil, items: [{ value: evil, label: evil }] },
+      {
+        type: 'footer',
+        email: 'a@b.test',
+        offices: [{ name: evil, address: evil }],
+      },
+    ]);
+
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;');
+  });
+
+  it('renders markdown text safely (no raw html, no javascript: links)', () => {
+    const { html } = render([
+      {
+        type: 'text',
+        markdown:
+          'Hi **there** <img src=x onerror=alert(1)> [x](javascript:alert(1))',
+      },
+    ]);
+
+    expect(html).toContain('<strong>there</strong>');
+    expect(html).not.toContain('<img src=x');
+    expect(html).not.toContain('href="javascript:');
+  });
+
+  it('uses the accent colour for links and the default button', () => {
+    const { html } = render(
+      [
+        { type: 'button', text: 'Go', url: 'https://a.test' },
+        {
+          type: 'heading',
+          title: 'T',
+          linkText: 'All',
+          linkUrl: 'https://a.test',
+        },
+      ],
+      { accentColor: '#ff0066' },
+    );
+
+    expect(html).toContain('background-color:#ff0066');
+    expect(html).toContain('color:#ff0066');
+    expect(html).not.toContain('\u0001');
+  });
+
+  it('is not confused by editor text that looks like the internal placeholder', () => {
+    const { html } = render(
+      [{ type: 'card', tags: ['accent'], description: 'ACCENT' }],
+      { accentColor: '#ff0066' },
+    );
+
+    // The word ACCENT in content is content, not a colour slot.
+    expect(html).toContain('>ACCENT</p>');
+    expect(html).toContain('>ACCENT</span>');
+  });
+
+  it('only emits https images and skips a card image that was not supplied', () => {
+    const { html } = render([
+      { type: 'card', title: 'No image', description: 'd' },
+      { type: 'header', logoUrl: 'https://cdn.test/logo.png', logoAlt: 'EICE' },
+    ]);
+
+    expect(html.match(/<img /g)).toHaveLength(1);
+    expect(html).toContain('src="https://cdn.test/logo.png"');
+  });
+
+  it('lays out a card with its image, link, badge, description and tags', () => {
+    const { html, text } = render([
+      {
+        type: 'card',
+        title: 'Cloud Services',
+        linkText: 'Learn more',
+        linkUrl: 'https://a.test/cloud',
+        imageUrl: 'https://cdn.test/i.png',
+        badgeImageUrl: 'https://cdn.test/yt.png',
+        badgeLinkUrl: 'https://youtube.test/x',
+        description: 'Secure and scalable',
+        tags: ['cloud migration', 'devops'],
+      },
+    ]);
+
+    expect(html).toContain('Cloud Services');
+    expect(html).toContain('href="https://a.test/cloud"');
+    expect(html).toContain('href="https://youtube.test/x"');
+    expect(html).toContain('CLOUD MIGRATION');
+    expect(text).toContain('Cloud Services');
+    expect(text).toContain('Learn more: https://a.test/cloud');
+  });
+
+  it('pairs stats two per row, and uses the footer block contents', () => {
+    const { html } = render([
+      {
+        type: 'stats',
+        title: 'By the Numbers',
+        items: [
+          { value: '16+', label: 'Years' },
+          { value: '60+', label: 'Clients' },
+          { value: '180+', label: 'Projects' },
+        ],
+      },
+      {
+        type: 'footer',
+        email: 'info@a.test',
+        phones: ['+1 555'],
+        socials: [{ iconUrl: 'https://cdn.test/x.png', url: 'https://x.test' }],
+        offices: [{ name: 'India', address: 'Noida' }],
+      },
+    ]);
+
+    expect(html.match(/<td width="50%" valign="middle"/g)).toHaveLength(3);
+    expect(html).toContain('mailto:info@a.test');
+    expect(html).toContain('INDIA');
+    expect(html).toContain('href="https://x.test"');
+  });
+
+  it('puts the preheader and escaped subject in place', () => {
+    const { html } = render([]);
+
+    expect(html).toContain('Pre &quot;view&quot;');
+    expect(html).toContain('<title>Subj &lt;1&gt;</title>');
+  });
+
+  it('survives the unsubscribe substitution used at send time', () => {
+    const rendered = render([{ type: 'text', markdown: 'Hello' }]);
+    const personal = withUnsubscribeUrl(rendered, 'https://s.test/u?t=1&x=2');
+
+    expect(personal.html).toContain('href="https://s.test/u?t=1&amp;x=2"');
+    expect(personal.html).not.toContain(UNSUBSCRIBE_URL_PLACEHOLDER);
+    expect(personal.text).toContain('https://s.test/u?t=1&x=2');
+  });
+});
+
+describe('renderEmail', () => {
+  const base = { subject: 'S', content: 'Plain body' };
+
+  it('uses blocks when there are any, otherwise the markdown layout', () => {
+    const designer = renderEmail({
+      ...base,
+      blocks: [{ type: 'text', markdown: 'From blocks' }],
+    });
+    const simple = renderEmail({ ...base, blocks: null });
+    const emptyBlocks = renderEmail({ ...base, blocks: [] });
+
+    expect(designer.html).toContain('From blocks');
+    expect(designer.html).not.toContain('Plain body');
+    expect(simple.html).toContain('Plain body');
+    expect(emptyBlocks.html).toContain('Plain body');
+  });
+
+  it('re-validates stored blocks instead of trusting the database', () => {
+    expect(() =>
+      renderEmail({
+        ...base,
+        blocks: [{ type: 'image', imageUrl: 'javascript:alert(1)' }],
+      }),
+    ).toThrow(/imageUrl/);
+  });
+});

@@ -1,12 +1,11 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  renderCampaign,
   renderConfirmation,
   withUnsubscribeUrl,
   type RenderedCampaign,
-  type RenderInput,
 } from './campaign-template.util';
+import { renderEmail, type EmailInput } from './render-email';
 import { MailService } from './mail/mail.service';
 import { applyTracking, signClick } from './tracking.util';
 
@@ -39,8 +38,8 @@ export class CampaignMailer {
     }
   }
 
-  render(campaign: RenderInput): RenderedCampaign {
-    return renderCampaign(campaign);
+  render(campaign: EmailInput): RenderedCampaign {
+    return renderEmail(campaign);
   }
 
   async deliver(params: {

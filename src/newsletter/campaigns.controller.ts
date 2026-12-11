@@ -22,6 +22,7 @@ import { CreateCampaignDto } from './dto/create-campaign.dto';
 import { UpdateCampaignDto } from './dto/update-campaign.dto';
 import { ScheduleCampaignDto } from './dto/schedule-campaign.dto';
 import { SendTestDto } from './dto/send-test.dto';
+import { PreviewCampaignDto } from './dto/preview-campaign.dto';
 import { ListCampaignsQueryDto } from './dto/list-campaigns-query.dto';
 import { ListDeliveriesQueryDto } from './dto/list-deliveries-query.dto';
 import { ResponseMessage } from '../common/decorators/response-message.decorator';
@@ -56,6 +57,17 @@ export class CampaignsController {
     return this.campaignsService.findAll(query);
   }
 
+  @Post('preview')
+  @HttpCode(200)
+  @Permissions('newsletter:read')
+  @ResponseMessage('Preview rendered')
+  @ApiOperation({
+    summary: 'Render unsaved work (blocks or markdown) as a recipient sees it',
+  })
+  previewDraft(@Body() dto: PreviewCampaignDto) {
+    return this.campaignsService.previewDraft(dto);
+  }
+
   @Get(':id')
   @Permissions('newsletter:read')
   @ResponseMessage('Campaign fetched successfully')
@@ -74,6 +86,14 @@ export class CampaignsController {
     @Query() query: ListDeliveriesQueryDto,
   ) {
     return this.campaignsService.findDeliveries(id, query);
+  }
+
+  @Get(':id/preview')
+  @Permissions('newsletter:read')
+  @ResponseMessage('Preview rendered')
+  @ApiOperation({ summary: 'Render the email as a recipient will see it' })
+  preview(@Param('id', ParseUUIDPipe) id: string) {
+    return this.campaignsService.preview(id);
   }
 
   @Patch(':id')

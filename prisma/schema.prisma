@@ -312,8 +312,14 @@ model NewsletterCampaign {
   id        String  @id @default(uuid())
   subject   String
   preheader String?
-  // Markdown; rendered to sanitised HTML + plain text at send time.
+  // Markdown; rendered to sanitised HTML + plain text at send time. Empty when
+  // the campaign is built from `blocks` instead.
   content   String
+
+  // Designer mode: an ordered list of layout blocks (validated on write, see
+  // src/newsletter/blocks) plus its colour settings. Null = plain markdown mode.
+  blocks   Json?
+  settings Json?
 
   status      CampaignStatus @default(DRAFT)
   scheduledAt DateTime?
@@ -323,6 +329,10 @@ model NewsletterCampaign {
   createdById String?
   createdBy   User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
 
+  // Optional look & feel. Null renders the plain default layout.
+  templateId String?
+  template   NewsletterTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+
   deliveries NewsletterDelivery[]
 
   createdAt DateTime @default(now())
@@ -330,6 +340,39 @@ model NewsletterCampaign {
 
   @@index([status, scheduledAt])
   @@map("newsletter_campaigns")
+}
+
+// A reusable layout: the fixed images, colour and footer stay the same and a
+// campaign only supplies the content. Structured fields (not raw HTML) so a
+// template can never inject markup into mail sent to the whole list.
+model NewsletterTemplate {
+  id          String  @id @default(uuid())
+  name        String  @unique
+  description String?
+
+  headerImageUrl String?
+  headerImageAlt String?
+  // Where a click on the header image goes (usually the website).
+  headerLinkUrl  String?
+  accentColor    String  @default("#18181b")
+
+  // Markdown pre-filled into the editor when a campaign picks this template.
+  contentStarter String?
+
+  footerImageUrl String?
+  footerText     String?
+
+  // Optional designer layout. Choosing the template in the campaign designer
+  // copies these blocks in, where they can be freely changed.
+  blocks   Json?
+  settings Json?
+
+  campaigns NewsletterCampaign[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("newsletter_templates")
 }
 
 // One row per recipient of a campaign: the send queue and the delivery record
