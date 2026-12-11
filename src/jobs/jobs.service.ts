@@ -50,6 +50,14 @@ function cleanList(items: string[]): string[] {
   return result;
 }
 
+// undefined = not sent (leave the stored note alone on update); blank or null
+// = no note. Inner line breaks are kept: HR writes one detail per line.
+function cleanNote(note: string | null | undefined): string | null | undefined {
+  if (note === undefined) return undefined;
+  const trimmed = note?.trim();
+  return trimmed ? trimmed : null;
+}
+
 // A bare date means "applications accepted through that day", so it resolves to
 // the end of the day (UTC) rather than midnight at the start of it.
 function parseClosingDate(value: string): Date {
@@ -96,6 +104,7 @@ export class JobsService {
         requirements: cleanList(dto.requirements ?? []),
         goodToHave: cleanList(dto.goodToHave ?? []),
         skills: cleanList(dto.skills ?? []),
+        note: cleanNote(dto.note) ?? null,
         closingDate,
         ...statusFields,
       },
@@ -217,6 +226,7 @@ export class JobsService {
           : undefined,
         goodToHave: dto.goodToHave ? cleanList(dto.goodToHave) : undefined,
         skills: dto.skills ? cleanList(dto.skills) : undefined,
+        note: cleanNote(dto.note),
         closingDate,
         ...statusFields,
       },
@@ -446,6 +456,7 @@ export class JobsService {
       requirements: job.requirements,
       goodToHave: job.goodToHave,
       skills: job.skills,
+      note: job.note,
       publishedAt: job.publishedAt,
       closingDate: job.closingDate,
     };

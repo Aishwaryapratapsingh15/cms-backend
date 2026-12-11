@@ -452,6 +452,10 @@ enum JobDepartment {
   UI_UX_DESIGN
   MARKETING
   OPERATIONS
+  IT_SOFTWARE_DEVELOPMENT
+  QA_TESTING
+  SOFTWARE_DEVELOPMENT_OTHERS
+  HUMAN_RESOURCE
 }
 
 model Job {
@@ -479,6 +483,9 @@ model Job {
   // Nice-to-have extras, separate from the must-haves in `requirements`.
   goodToHave       String[] @default([])
   skills           String[]
+  // Free text for applicants (where to send the CV, a contact number).
+  // Plain lines; **text** marks bold, like the list items.
+  note             String?
 
   status JobStatus @default(DRAFT)
 

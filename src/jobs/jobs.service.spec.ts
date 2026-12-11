@@ -65,6 +65,7 @@ describe('JobsService', () => {
     requirements: [],
     goodToHave: [],
     skills: [],
+    note: null,
     status: JobStatus.DRAFT,
     publishedAt: null,
     closingDate: null,
@@ -182,6 +183,27 @@ describe('JobsService', () => {
       expect(data.responsibilities).toEqual(['Lead the team']);
       expect(data.requirements).toEqual([]);
       expect(data.goodToHave).toEqual(['Kubernetes']);
+    });
+
+    it('saves a trimmed note, keeping its line breaks', async () => {
+      await service.create(
+        baseDto({
+          note: '  Send your CV to **hr@example.com**\nCall 98765 43210  ',
+        }),
+        actor,
+      );
+
+      expect(prisma.job.create.mock.calls[0][0].data.note).toBe(
+        'Send your CV to **hr@example.com**\nCall 98765 43210',
+      );
+    });
+
+    it('stores a missing or blank note as null', async () => {
+      await service.create(baseDto(), actor);
+      await service.create(baseDto({ note: '   ' }), actor);
+
+      expect(prisma.job.create.mock.calls[0][0].data.note).toBeNull();
+      expect(prisma.job.create.mock.calls[1][0].data.note).toBeNull();
     });
 
     it('stamps publishedAt when created as PUBLISHED', async () => {
@@ -346,6 +368,16 @@ describe('JobsService', () => {
       expect(prisma.job.update.mock.calls[0][0].data.closingDate).toBeNull();
     });
 
+    it('leaves the note alone when it is not sent, and clears it on null', async () => {
+      prisma.job.findFirst.mockResolvedValue(existingJob({ note: 'Send CV' }));
+
+      await service.update('job-id', { title: 'New title' });
+      await service.update('job-id', { note: null });
+
+      expect(prisma.job.update.mock.calls[0][0].data.note).toBeUndefined();
+      expect(prisma.job.update.mock.calls[1][0].data.note).toBeNull();
+    });
+
     it('validates the experience range against the stored values', async () => {
       prisma.job.findFirst.mockResolvedValue(
         existingJob({ experienceMin: 3, experienceMax: 5 }),
@@ -500,7 +532,10 @@ describe('JobsService', () => {
       expect(items[0]).not.toHaveProperty('createdBy');
       expect(items[0]).not.toHaveProperty('status');
       expect(items[0]).not.toHaveProperty('createdById');
-      expect(items[0]).toMatchObject({ slug: 'senior-react-developer' });
+      expect(items[0]).toMatchObject({
+        slug: 'senior-react-developer',
+        note: null,
+      });
     });
 
     it('finds a job by slug only while it is open', async () => {
