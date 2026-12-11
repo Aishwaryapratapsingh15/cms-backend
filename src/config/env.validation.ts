@@ -110,6 +110,11 @@ class EnvironmentVariables {
   @IsString()
   MAIL_FROM?: string;
 
+  // Same name the LMS backend uses; accepted in place of MAIL_FROM.
+  @IsOptional()
+  @IsString()
+  SMTP_FROM?: string;
+
   @IsOptional()
   @IsInt()
   @Min(1)

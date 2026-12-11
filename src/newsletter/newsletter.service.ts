@@ -110,7 +110,7 @@ export class NewsletterService {
   private sendConfirmation(email: string, token: string): void {
     if (!this.mailer.isReady()) {
       this.logger.warn(
-        `Confirmation email for ${email} not sent: SMTP_HOST, MAIL_FROM and PUBLIC_SITE_URL must be set.`,
+        `Confirmation email for ${email} not sent: SMTP_HOST, MAIL_FROM (or SMTP_FROM) and PUBLIC_SITE_URL must be set.`,
       );
       return;
     }

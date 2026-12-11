@@ -355,7 +355,7 @@ without being able to mail the list.
   clears `unsubscribedAt`), `POST /newsletter/unsubscribe` `{token}` and `POST
   /newsletter/unsubscribe/:token` (RFC 8058 one-click, used by the `List-Unsubscribe` header). Both
   idempotent. `unsubscribeToken` is a credential: never select it in any admin/list response.
-- Sending needs **SMTP** (`SMTP_HOST`, `MAIL_FROM`, optional `SMTP_USER/PASS/PORT/SECURE`) **and
+- Sending needs **SMTP** (`SMTP_HOST`, `MAIL_FROM` — or `SMTP_FROM`/`SMTP_USER` as the LMS backend names it, so its SMTP block can be reused verbatim — optional `SMTP_USER/PASS/PORT/SECURE`) **and
   `PUBLIC_SITE_URL`** (every mail must carry a working unsubscribe link; that page is
   `cms-web` `/newsletter/unsubscribe`). All optional at boot, like AWS: `MailService` builds the
   nodemailer transport lazily, and send endpoints return a clear `503` until configured. Do not

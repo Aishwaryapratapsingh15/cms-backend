@@ -160,7 +160,7 @@ docker compose exec app npx prisma migrate deploy
 - **Media upload 500s** → expected until real `AWS_*` credentials are set in `.env`;
   everything else in the API works without them.
 - **Newsletter "Email is not configured" (503)** → expected until `SMTP_HOST` and
-  `MAIL_FROM` are set in `.env`, **and** `PUBLIC_SITE_URL` (every email carries an
+  `MAIL_FROM` (or `SMTP_FROM`, as the LMS backend names it) are set in `.env`, **and** `PUBLIC_SITE_URL` (every email carries an
   unsubscribe link on the public site). Restart with `docker compose up -d` after editing
   `.env`. After deploying the newsletter feature run `docker compose exec app npx prisma
   migrate deploy` and `docker compose exec app npm run seed` (grants ADMIN the

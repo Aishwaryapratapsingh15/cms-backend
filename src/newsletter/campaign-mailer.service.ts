@@ -28,7 +28,7 @@ export class CampaignMailer {
   assertReady(): void {
     if (!this.mail.isConfigured()) {
       throw new ServiceUnavailableException(
-        'Email is not configured. Set SMTP_HOST and MAIL_FROM (and SMTP_USER/SMTP_PASS if your server needs a login).',
+        'Email is not configured. Set SMTP_HOST and MAIL_FROM or SMTP_FROM (and SMTP_USER/SMTP_PASS if your server needs a login).',
       );
     }
     if (!this.siteUrl()) {

@@ -26,6 +26,35 @@ describe('MailService', () => {
     ).toBe(true);
   });
 
+  it('accepts the LMS names: SMTP_FROM, then SMTP_USER, in place of MAIL_FROM', () => {
+    expect(
+      build({ SMTP_HOST: 'h', SMTP_FROM: 'EICE <news@b.test>' }).isConfigured(),
+    ).toBe(true);
+    expect(
+      build({ SMTP_HOST: 'h', SMTP_USER: 'u@b.test' }).isConfigured(),
+    ).toBe(true);
+    expect(
+      build({ SMTP_HOST: 'h', MAIL_FROM: '', SMTP_FROM: '  ' }).isConfigured(),
+    ).toBe(false);
+  });
+
+  it('sends from MAIL_FROM when set, otherwise SMTP_FROM', async () => {
+    sendMail.mockResolvedValue({});
+    const mail = { to: 'x@y.test', subject: 's', html: 'h', text: 't' };
+
+    await build({
+      SMTP_HOST: 'h',
+      MAIL_FROM: 'a@b.test',
+      SMTP_FROM: 'c@d.test',
+    }).send(mail);
+    await build({ SMTP_HOST: 'h', MAIL_FROM: '', SMTP_FROM: 'c@d.test' }).send(
+      mail,
+    );
+
+    expect(sendMail.mock.calls[0][0].from).toBe('a@b.test');
+    expect(sendMail.mock.calls[1][0].from).toBe('c@d.test');
+  });
+
   it('does not build a transport until something is sent', () => {
     build({ SMTP_HOST: 'smtp.test', MAIL_FROM: 'a@b.test' });
     expect(createTransport).not.toHaveBeenCalled();

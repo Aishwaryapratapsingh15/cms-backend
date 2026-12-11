@@ -23,16 +23,25 @@ export class MailService {
   // Same reasoning as MediaService's lazy S3 client: SMTP settings are optional
   // so the app must boot without them. The transport is only built on first send.
   isConfigured(): boolean {
-    return Boolean(
-      this.config.get<string>('SMTP_HOST') &&
-      this.config.get<string>('MAIL_FROM'),
+    return Boolean(this.config.get<string>('SMTP_HOST') && this.fromAddress());
+  }
+
+  // MAIL_FROM, or the SMTP_FROM / SMTP_USER names the LMS backend uses, so the
+  // same SMTP block can be copied between the two apps unchanged. Blank values
+  // (ConfigService yields '' for a key present but empty) count as unset.
+  private fromAddress(): string | undefined {
+    return (
+      this.config.get<string>('MAIL_FROM')?.trim() ||
+      this.config.get<string>('SMTP_FROM')?.trim() ||
+      this.config.get<string>('SMTP_USER')?.trim() ||
+      undefined
     );
   }
 
   async send(mail: OutgoingMail): Promise<void> {
     try {
       await this.getTransporter().sendMail({
-        from: this.config.get<string>('MAIL_FROM'),
+        from: this.fromAddress(),
         to: mail.to,
         subject: mail.subject,
         html: mail.html,

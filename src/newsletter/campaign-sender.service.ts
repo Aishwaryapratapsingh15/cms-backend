@@ -44,7 +44,7 @@ export class CampaignSender {
       // Queued work simply waits until email is configured.
       if (!this.warnedNotReady) {
         this.logger.warn(
-          'Email is not fully configured (SMTP_HOST, MAIL_FROM, PUBLIC_SITE_URL); campaigns will wait.',
+          'Email is not fully configured (SMTP_HOST, MAIL_FROM/SMTP_FROM, PUBLIC_SITE_URL); campaigns will wait.',
         );
         this.warnedNotReady = true;
       }
