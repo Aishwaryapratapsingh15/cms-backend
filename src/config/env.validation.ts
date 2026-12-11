@@ -1,6 +1,26 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, IsString, Min, validateSync } from 'class-validator';
+import {
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Min,
+  validateSync,
+} from 'class-validator';
+
+// `.env.example` ships these optional keys blank ("SMTP_SECURE="). A blank string
+// means "not set", not a value to validate: it would fail IsIn/Min (and implicit
+// conversion would turn it into 0), blocking boot. Done here rather than in a
+// @Transform because implicit conversion runs before decorators.
+const BLANK_MEANS_UNSET = [
+  'SMTP_PORT',
+  'SMTP_SECURE',
+  'MAIL_BATCH_SIZE',
+  'TRUST_PROXY',
+  'NEWSLETTER_TRACKING',
+];
 
 enum NodeEnv {
   Development = 'development',
@@ -62,6 +82,60 @@ class EnvironmentVariables {
   @IsString()
   CORS_ORIGINS?: string;
 
+  // Newsletter email. All optional, like AWS_*: the app must boot without them
+  // (campaigns just can't be sent until SMTP_HOST, MAIL_FROM and
+  // PUBLIC_SITE_URL are set).
+  @IsOptional()
+  @IsString()
+  SMTP_HOST?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  SMTP_PORT?: number;
+
+  @IsOptional()
+  @IsString()
+  SMTP_USER?: string;
+
+  @IsOptional()
+  @IsString()
+  SMTP_PASS?: string;
+
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  SMTP_SECURE?: string;
+
+  @IsOptional()
+  @IsString()
+  MAIL_FROM?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  MAIL_BATCH_SIZE?: number;
+
+  @IsOptional()
+  @IsString()
+  API_PUBLIC_URL?: string;
+
+  // Opt-in open/click tracking for campaigns (needs API_PUBLIC_URL).
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  NEWSLETTER_TRACKING?: string;
+
+  // Shared secret the email provider's bounce/complaint webhook must send.
+  // Unset disables the webhook endpoint.
+  @IsOptional()
+  @IsString()
+  BOUNCE_WEBHOOK_SECRET?: string;
+
+  // Number of reverse-proxy hops in front of the app (1 for a single nginx).
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  TRUST_PROXY?: number;
+
   @IsOptional()
   @IsInt()
   @Min(1)
@@ -73,12 +147,27 @@ class EnvironmentVariables {
   THROTTLE_LIMIT?: number;
 }
 
-export function validate(config: Record<string, unknown>): EnvironmentVariables {
-  const validatedConfig = plainToInstance(EnvironmentVariables, config, {
+export function validate(
+  config: Record<string, unknown>,
+): EnvironmentVariables {
+  const cleaned = Object.fromEntries(
+    Object.entries(config).filter(
+      ([key, value]) =>
+        !(
+          BLANK_MEANS_UNSET.includes(key) &&
+          typeof value === 'string' &&
+          value.trim() === ''
+        ),
+    ),
+  );
+
+  const validatedConfig = plainToInstance(EnvironmentVariables, cleaned, {
     enableImplicitConversion: true,
   });
 
-  const errors = validateSync(validatedConfig, { skipMissingProperties: false });
+  const errors = validateSync(validatedConfig, {
+    skipMissingProperties: false,
+  });
 
   if (errors.length > 0) {
     const messages = errors

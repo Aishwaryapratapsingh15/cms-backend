@@ -291,6 +291,35 @@ describe('BlogsService', () => {
       await expect(service.create(dto, actor)).resolves.toBeDefined();
     });
 
+    it('throws ForbiddenException when asking to email subscribers without newsletter:send', async () => {
+      prisma.rolePermission.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.create({ ...dto, notifySubscribers: true }, actor),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.blog.create).not.toHaveBeenCalled();
+    });
+
+    it('stores notifySubscribers when the actor holds newsletter:send', async () => {
+      prisma.rolePermission.findFirst.mockResolvedValue({ id: 'grant' });
+      prisma.blog.findUnique.mockResolvedValue(null);
+      prisma.blog.create.mockResolvedValue(withRelations());
+
+      await service.create({ ...dto, notifySubscribers: true }, actor);
+
+      expect(prisma.rolePermission.findFirst).toHaveBeenCalledWith({
+        where: {
+          roleId: actor.roleId,
+          permission: { name: 'newsletter:send' },
+        },
+      });
+      expect(prisma.blog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ notifySubscribers: true }),
+        }),
+      );
+    });
+
     it('throws BadRequestException when a categoryId does not exist', async () => {
       prisma.blog.findUnique.mockResolvedValue(null);
       prisma.category.count.mockResolvedValue(0);
@@ -833,6 +862,28 @@ describe('BlogsService', () => {
         service.update(existing.id, { status: BlogStatus.PUBLISHED }, actor),
       ).rejects.toThrow(ForbiddenException);
       expect(prisma.blog.update).not.toHaveBeenCalled();
+    });
+
+    it('throws ForbiddenException when turning on subscriber emails without newsletter:send', async () => {
+      const existing = withRelations();
+      prisma.blog.findFirst.mockResolvedValue(existing);
+      prisma.rolePermission.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.update(existing.id, { notifySubscribers: true }, actor),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.blog.update).not.toHaveBeenCalled();
+    });
+
+    it('lets anyone turn subscriber emails off again', async () => {
+      const existing = withRelations({ notifySubscribers: true });
+      prisma.blog.findFirst.mockResolvedValue(existing);
+      prisma.rolePermission.findFirst.mockResolvedValue(null);
+      prisma.blog.update.mockResolvedValue(existing);
+
+      await expect(
+        service.update(existing.id, { notifySubscribers: false }, actor),
+      ).resolves.toBeDefined();
     });
 
     it("allows a DRAFT-only edit even without blogs:publish, on the actor's own blog", async () => {

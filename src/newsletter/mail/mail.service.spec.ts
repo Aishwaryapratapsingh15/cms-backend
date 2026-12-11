@@ -1,0 +1,115 @@
+import { ConfigService } from '@nestjs/config';
+import { MailService, PermanentMailError } from './mail.service';
+
+const sendMail = jest.fn();
+const createTransport = jest.fn().mockReturnValue({ sendMail });
+jest.mock('nodemailer', () => ({
+  createTransport: (options: unknown): unknown => createTransport(options),
+}));
+
+function build(env: Record<string, unknown>) {
+  const config = { get: (key: string) => env[key] } as unknown as ConfigService;
+  return new MailService(config);
+}
+
+describe('MailService', () => {
+  beforeEach(() => {
+    sendMail.mockReset();
+    createTransport.mockClear();
+  });
+
+  it('is not configured without SMTP_HOST and MAIL_FROM', () => {
+    expect(build({}).isConfigured()).toBe(false);
+    expect(build({ SMTP_HOST: 'smtp.test' }).isConfigured()).toBe(false);
+    expect(
+      build({ SMTP_HOST: 'smtp.test', MAIL_FROM: 'a@b.test' }).isConfigured(),
+    ).toBe(true);
+  });
+
+  it('does not build a transport until something is sent', () => {
+    build({ SMTP_HOST: 'smtp.test', MAIL_FROM: 'a@b.test' });
+    expect(createTransport).not.toHaveBeenCalled();
+  });
+
+  it('builds the transport once and reuses it', async () => {
+    sendMail.mockResolvedValue({});
+    const service = build({ SMTP_HOST: 'smtp.test', MAIL_FROM: 'a@b.test' });
+    const mail = { to: 'x@y.test', subject: 's', html: 'h', text: 't' };
+
+    await service.send(mail);
+    await service.send(mail);
+
+    expect(createTransport).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [465, undefined, true],
+    [587, undefined, false],
+    [587, 'true', true],
+    [465, 'false', false],
+  ])(
+    'port %s with SMTP_SECURE=%s -> secure=%s',
+    async (port, secure, expected) => {
+      sendMail.mockResolvedValue({});
+      const service = build({
+        SMTP_HOST: 'smtp.test',
+        MAIL_FROM: 'a@b.test',
+        SMTP_PORT: port,
+        SMTP_SECURE: secure,
+      });
+
+      await service.send({
+        to: 'x@y.test',
+        subject: 's',
+        html: 'h',
+        text: 't',
+      });
+
+      expect(createTransport).toHaveBeenCalledWith(
+        expect.objectContaining({ secure: expected }),
+      );
+    },
+  );
+
+  it('only sends auth when both user and password are set', async () => {
+    sendMail.mockResolvedValue({});
+    await build({ SMTP_HOST: 'h', MAIL_FROM: 'a@b.test' }).send({
+      to: 'x@y.test',
+      subject: 's',
+      html: 'h',
+      text: 't',
+    });
+
+    expect(createTransport.mock.calls[0][0]).not.toHaveProperty('auth');
+  });
+
+  it('turns a 5xx SMTP reply into a PermanentMailError', async () => {
+    sendMail.mockRejectedValue(
+      Object.assign(new Error('550 mailbox unavailable'), {
+        responseCode: 550,
+      }),
+    );
+    const service = build({ SMTP_HOST: 'h', MAIL_FROM: 'a@b.test' });
+
+    await expect(
+      service.send({ to: 'x@y.test', subject: 's', html: 'h', text: 't' }),
+    ).rejects.toBeInstanceOf(PermanentMailError);
+  });
+
+  it('leaves 4xx replies and network errors retryable', async () => {
+    const service = build({ SMTP_HOST: 'h', MAIL_FROM: 'a@b.test' });
+    const mail = { to: 'x@y.test', subject: 's', html: 'h', text: 't' };
+
+    sendMail.mockRejectedValueOnce(
+      Object.assign(new Error('450 try later'), { responseCode: 450 }),
+    );
+    await expect(service.send(mail)).rejects.not.toBeInstanceOf(
+      PermanentMailError,
+    );
+
+    sendMail.mockRejectedValueOnce(new Error('ETIMEDOUT'));
+    await expect(service.send(mail)).rejects.not.toBeInstanceOf(
+      PermanentMailError,
+    );
+  });
+});

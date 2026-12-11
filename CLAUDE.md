@@ -344,6 +344,66 @@ tables (`jobs`, enums `JobStatus`/`JobWorkMode`/`JobEmploymentType`/`JobDepartme
   the local DB credentials in `.env` were rejected; apply with `npx prisma migrate deploy`
   and then re-run `npm run seed` to create the `HR` role and the `jobs:*` grants.
 
+## Newsletter module
+
+`src/newsletter/` — public subscribe, subscriber management, and campaign sending. Content-side
+(`workspace: "content"` in the admin) but **ADMIN-only**: subscriber emails are personal data, so
+`newsletter:read|delete|manage|send` are seeded to `ADMIN` alone (like `audit:read`). `manage` =
+draft/edit/delete campaigns, `send` = test/send/schedule/cancel — separate so a role could write
+without being able to mail the list.
+- Public: `POST /newsletter/subscribe` (response never includes `unsubscribeToken`; re-subscribing
+  clears `unsubscribedAt`), `POST /newsletter/unsubscribe` `{token}` and `POST
+  /newsletter/unsubscribe/:token` (RFC 8058 one-click, used by the `List-Unsubscribe` header). Both
+  idempotent. `unsubscribeToken` is a credential: never select it in any admin/list response.
+- Sending needs **SMTP** (`SMTP_HOST`, `MAIL_FROM`, optional `SMTP_USER/PASS/PORT/SECURE`) **and
+  `PUBLIC_SITE_URL`** (every mail must carry a working unsubscribe link; that page is
+  `cms-web` `/newsletter/unsubscribe`). All optional at boot, like AWS: `MailService` builds the
+  nodemailer transport lazily, and send endpoints return a clear `503` until configured. Do not
+  make them required in `env.validation.ts`. `API_PUBLIC_URL` (optional) enables the one-click header.
+- **The DB is the queue** (no Redis/BullMQ): `NewsletterCampaign` + one `NewsletterDelivery` row per
+  recipient. `startSending` flips status and inserts deliveries in one transaction, guarded by
+  `updateMany({status: from})` so a double-click/scheduler race queues once. `CampaignSender.tick()`
+  (every minute via `NewsletterScheduler`) promotes due `SCHEDULED` campaigns, requeues claims
+  stalled >10 min, claims `MAIL_BATCH_SIZE` (default 100) `PENDING` rows with `FOR UPDATE SKIP
+  LOCKED` (safe with multiple instances), sends, and marks campaigns `SENT` when nothing is
+  pending. Subscriber unsubscribe state is **re-checked at send time**. 5xx SMTP = permanent
+  `FAILED` immediately; anything else retries up to 3 attempts.
+- Content is Markdown rendered with `markdown-it` (`html:false`, https-only images, http(s)/mailto
+  links only) — don't add `marked`/`sanitize-html`: their current versions are ESM-only and break
+  Jest/`require`. Only `DRAFT` campaigns are editable; only `DRAFT`/`CANCELLED` deletable. Cancelling
+  `SCHEDULED` returns it to `DRAFT`; cancelling `SENDING` is final (pending rows become `SKIPPED`).
+- Verified live against a scratch Postgres + a local SMTP sink (queueing, concurrency, retry,
+  bounce, unsubscribe-mid-send, stalled-claim recovery, cron, headers). **Not** verified against a
+  real SMTP provider — do that with a `Send test` once credentials exist.
+- **Double opt-in**: `subscribe` creates an unconfirmed subscriber (`confirmedAt` null) and mails a
+  confirmation link (`cms-web` `/newsletter/confirm`, POST-on-click like unsubscribe); only confirmed,
+  non-unsubscribed, non-suppressed subscribers are ever queued or mailed (`ACTIVE_SUBSCRIBER_WHERE` /
+  `inactiveReason` in `subscriber-state.util.ts`, re-checked at send time; keep the raw SQL in
+  `CampaignsService.startSending` in sync). The subscribe response stays identical for every state (no
+  existence leak); confirmation mail is fire-and-forget, resend cooldown 10 min; an unsubscribed address
+  that signs up again must re-confirm (fresh `confirmToken`). `confirmToken` is a credential: never in a
+  response. The migration (`20261212000000_*`) marks all pre-existing subscribers confirmed.
+- **Bounce/complaint suppression**: `POST /newsletter/webhooks/bounce` (`@Public`, guarded by
+  `BounceWebhookGuard` + `BOUNCE_WEBHOOK_SECRET` in `x-webhook-secret`; unset secret = 404). Provider-
+  agnostic normalised body `{events:[{email,type:'bounce'|'complaint'}]}` (hard bounces only) — a
+  provider-specific adapter (SES/SNS, SendGrid...) is not built since no provider is fixed. Sets
+  `suppressedAt`/`suppressionReason`; suppression is permanent until the subscriber row is deleted.
+- **Open/click tracking**: opt-in (`NEWSLETTER_TRACKING=true` + `API_PUBLIC_URL`). Links are rewritten
+  per delivery to `/newsletter/t/c/:deliveryId?u=&s=` with an HMAC signature (key derived from
+  `JWT_SECRET`, so rotating it breaks links in already-sent mail) — never an open redirect — and a pixel
+  `/newsletter/t/o/:deliveryId` is appended. These routes answer raw (`@Res`, no envelope), skip the
+  throttle and set `Cross-Origin-Resource-Policy: cross-origin`. The unsubscribe link and test mails are
+  never tracked. Opens are approximate (Apple MPP/image proxies).
+- **Auto-send on blog publish**: per-post `Blog.notifySubscribers` (needs `newsletter:send` to turn on;
+  anyone can turn it off). `BlogAnnouncer` runs at the start of each newsletter scheduler tick, claims
+  PUBLISHED+flagged posts via `subscribersNotifiedAt` (exactly once, also covers posts the blog scheduler
+  flips from SCHEDULED), builds a campaign (title + excerpt + link) and starts sending. Waits while email
+  is unconfigured. BlogsService has no newsletter code.
+- `TRUST_PROXY` (hops, optional) sets Express `trust proxy` in `main.ts`; without it behind nginx the
+  throttler and audit log see only the proxy IP. Left unset by default on purpose (spoofable if the app
+  is directly exposed).
+- Not built: bounce-provider-specific webhook adapters, per-link click reports, unsubscribe feedback.
+
 ## Working Conventions
 
 - When implementing a feature: briefly state the architecture, then DTO → Controller →

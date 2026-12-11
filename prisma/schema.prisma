@@ -89,12 +89,13 @@ model User {
   refreshTokens RefreshToken[]
   uploadedMedia Media[]        @relation("UploadedMedia")
 
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  deletedAt    DateTime?
-  blogVersions BlogVersion[]
-  auditLogs    AuditLog[]
-  jobs         Job[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  deletedAt           DateTime?
+  blogVersions        BlogVersion[]
+  auditLogs           AuditLog[]
+  jobs                Job[]
+  newsletterCampaigns NewsletterCampaign[]
 
   @@map("users")
 }
@@ -180,6 +181,11 @@ model Blog {
   isFeatured    Boolean @default(false)
   allowComments Boolean @default(true)
 
+  // Opt-in per post: once it is PUBLISHED the newsletter scheduler emails it to
+  // the active subscribers, exactly once (subscribersNotifiedAt is the claim).
+  notifySubscribers     Boolean   @default(false)
+  subscribersNotifiedAt DateTime?
+
   readingTime Int?
   views       Int  @default(0)
 
@@ -255,9 +261,108 @@ model NewsletterSubscriber {
   id    String @id @default(uuid())
   email String @unique
 
+  // Secret for the public unsubscribe link. Never returned by any API.
+  unsubscribeToken String    @unique @default(uuid())
+  // Set when the person unsubscribes; the row is kept so a later re-subscribe
+  // is recognised and we know not to mail them in the meantime.
+  unsubscribedAt   DateTime?
+
+  // Double opt-in. A subscriber is only mailed once confirmedAt is set, via the
+  // link in the confirmation email (confirmToken is a credential like
+  // unsubscribeToken: never returned by any API).
+  confirmToken       String    @unique @default(uuid())
+  confirmedAt        DateTime?
+  // Throttles re-sending the confirmation mail on repeated sign-ups.
+  confirmationSentAt DateTime?
+
+  // Set by the bounce/complaint webhook. A suppressed address is never mailed
+  // again, regardless of subscription state.
+  suppressedAt      DateTime?
+  suppressionReason SuppressionReason?
+
+  deliveries NewsletterDelivery[]
+
   createdAt DateTime @default(now())
 
   @@map("newsletter_subscribers")
+}
+
+enum SuppressionReason {
+  BOUNCE
+  COMPLAINT
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+  CANCELLED
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model NewsletterCampaign {
+  id        String  @id @default(uuid())
+  subject   String
+  preheader String?
+  // Markdown; rendered to sanitised HTML + plain text at send time.
+  content   String
+
+  status      CampaignStatus @default(DRAFT)
+  scheduledAt DateTime?
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  createdById String?
+  createdBy   User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  deliveries NewsletterDelivery[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, scheduledAt])
+  @@map("newsletter_campaigns")
+}
+
+// One row per recipient of a campaign: the send queue and the delivery record
+// in one. `email` is a snapshot so history survives the subscriber being deleted.
+model NewsletterDelivery {
+  id         String             @id @default(uuid())
+  campaignId String
+  campaign   NewsletterCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  subscriberId String?
+  subscriber   NewsletterSubscriber? @relation(fields: [subscriberId], references: [id], onDelete: SetNull)
+
+  email    String
+  status   DeliveryStatus @default(PENDING)
+  attempts Int            @default(0)
+  error    String?
+
+  // Set when a worker takes the row, so a crashed worker's rows can be reclaimed.
+  claimedAt DateTime?
+  sentAt    DateTime?
+
+  // Engagement, only recorded when NEWSLETTER_TRACKING is enabled.
+  openedAt   DateTime?
+  openCount  Int       @default(0)
+  clickedAt  DateTime?
+  clickCount Int       @default(0)
+
+  createdAt DateTime @default(now())
+
+  @@unique([campaignId, email])
+  @@index([campaignId, status])
+  @@index([status, claimedAt])
+  @@map("newsletter_deliveries")
 }
 
 model BlogCategory {

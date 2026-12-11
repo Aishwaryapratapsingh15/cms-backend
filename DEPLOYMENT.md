@@ -159,3 +159,19 @@ docker compose exec app npx prisma migrate deploy
   `cms-internal` network (they are, by default, via `docker-compose.yml`).
 - **Media upload 500s** → expected until real `AWS_*` credentials are set in `.env`;
   everything else in the API works without them.
+- **Newsletter "Email is not configured" (503)** → expected until `SMTP_HOST` and
+  `MAIL_FROM` are set in `.env`, **and** `PUBLIC_SITE_URL` (every email carries an
+  unsubscribe link on the public site). Restart with `docker compose up -d` after editing
+  `.env`. After deploying the newsletter feature run `docker compose exec app npx prisma
+  migrate deploy` and `docker compose exec app npm run seed` (grants ADMIN the
+  `newsletter:*` permissions; ADMIN must log in again to see them).
+- **Rate limit hits everyone at once / audit log shows the proxy IP** → set
+  `TRUST_PROXY=1` (one nginx in front) in `.env` and restart.
+- **New subscribers never get the confirmation email** → sign-ups need email to be
+  configured (see above); until then they stay "Awaiting confirmation" in the admin.
+  Subscribers that existed before double opt-in was introduced are treated as confirmed
+  by the migration.
+- **Bounces/complaints** → point your provider's webhook (or a small relay) at
+  `POST /api/v1/newsletter/webhooks/bounce` with header `x-webhook-secret:
+  $BOUNCE_WEBHOOK_SECRET` and body `{"events":[{"email":"…","type":"bounce"|"complaint"}]}`
+  (hard bounces only). Suppressed addresses are never mailed again.

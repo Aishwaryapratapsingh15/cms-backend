@@ -128,6 +128,15 @@ export class CreateBlogDto {
   allowComments?: boolean;
 
   @ApiPropertyOptional({
+    default: false,
+    description:
+      'Email this post to the newsletter subscribers once it is published (sent once). Requires newsletter:send.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifySubscribers?: boolean;
+
+  @ApiPropertyOptional({
     description: 'Id of an already-uploaded Media record.',
   })
   @IsOptional()

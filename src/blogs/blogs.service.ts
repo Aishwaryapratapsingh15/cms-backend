@@ -19,6 +19,8 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 
 const MANAGE_ALL_BLOGS_PERMISSION = 'blogs:manage-all';
 const PUBLISH_BLOGS_PERMISSION = 'blogs:publish';
+// Emailing the whole subscriber list is a newsletter action, not a blog edit.
+const SEND_NEWSLETTER_PERMISSION = 'newsletter:send';
 
 const WORDS_PER_MINUTE = 200;
 // Upper bound per scheduler tick; anything beyond it is picked up next minute.
@@ -82,6 +84,10 @@ export class BlogsService {
       await this.assertCanPublish(actor.roleId);
     }
 
+    if (dto.notifySubscribers) {
+      await this.assertCanNotifySubscribers(actor.roleId);
+    }
+
     const slug = await this.resolveSlug(dto.title, dto.slug);
 
     if (dto.categoryIds?.length) {
@@ -122,6 +128,7 @@ export class BlogsService {
         ctaSecondaryUrl: dto.ctaSecondaryUrl,
         isFeatured: dto.isFeatured,
         allowComments: dto.allowComments,
+        notifySubscribers: dto.notifySubscribers,
         featuredMediaId: dto.featuredMediaId,
         ...statusFields,
         categories: dto.categoryIds?.length
@@ -292,6 +299,10 @@ export class BlogsService {
       await this.assertCanPublish(actor.roleId);
     }
 
+    if (dto.notifySubscribers && !existing.notifySubscribers) {
+      await this.assertCanNotifySubscribers(actor.roleId);
+    }
+
     const editedById = actor.id;
 
     const slug =
@@ -393,6 +404,7 @@ export class BlogsService {
           ctaSecondaryUrl: dto.ctaSecondaryUrl,
           isFeatured: dto.isFeatured,
           allowComments: dto.allowComments,
+          notifySubscribers: dto.notifySubscribers,
           featuredMediaId: dto.featuredMediaId,
           ...statusFields,
         },
@@ -574,6 +586,14 @@ export class BlogsService {
     if (!(await this.hasPermission(roleId, MANAGE_ALL_BLOGS_PERMISSION))) {
       throw new ForbiddenException(
         'You can only edit or delete your own blogs.',
+      );
+    }
+  }
+
+  private async assertCanNotifySubscribers(roleId: string): Promise<void> {
+    if (!(await this.hasPermission(roleId, SEND_NEWSLETTER_PERMISSION))) {
+      throw new ForbiddenException(
+        'You do not have permission to email subscribers about a post.',
       );
     }
   }

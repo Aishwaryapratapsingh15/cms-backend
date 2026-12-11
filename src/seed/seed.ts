@@ -63,6 +63,17 @@ const DASHBOARD_PERMISSIONS = ['dashboard:read'] as const;
 
 const AUDIT_PERMISSIONS = ['audit:read'] as const;
 
+// Subscriber emails are personal data, so like audit:read these go to ADMIN
+// only (ADMIN gets everything in ALL_PERMISSIONS except jobs:*).
+const NEWSLETTER_PERMISSIONS = [
+  'newsletter:read',
+  'newsletter:delete',
+  // Draft/edit/delete campaigns vs. actually mailing the list: separate so a
+  // role can be allowed to write a newsletter without being able to send it.
+  'newsletter:manage',
+  'newsletter:send',
+] as const;
+
 const ALL_PERMISSIONS = [
   ...USER_PERMISSIONS,
   ...CATEGORY_PERMISSIONS,
@@ -72,6 +83,7 @@ const ALL_PERMISSIONS = [
   ...JOB_PERMISSIONS,
   ...DASHBOARD_PERMISSIONS,
   ...AUDIT_PERMISSIONS,
+  ...NEWSLETTER_PERMISSIONS,
 ] as const;
 
 const ROLE_PERMISSIONS: Record<
