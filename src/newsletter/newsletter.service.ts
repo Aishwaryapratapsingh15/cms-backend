@@ -219,9 +219,18 @@ export class NewsletterService {
     };
   }
 
+  // Deleting a subscriber also erases their address from the delivery history
+  // (the rows stay, so campaign statistics are unchanged): otherwise "delete"
+  // would leave the email address behind in every campaign they were sent.
   async remove(id: string): Promise<void> {
     try {
-      await this.prisma.newsletterSubscriber.delete({ where: { id } });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`
+          UPDATE "newsletter_deliveries"
+          SET "email" = 'deleted-' || "id" || '@erased.invalid', "error" = NULL
+          WHERE "subscriberId" = ${id}`;
+        await tx.newsletterSubscriber.delete({ where: { id } });
+      });
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -231,5 +240,22 @@ export class NewsletterService {
       }
       throw error;
     }
+  }
+
+  // Sign-ups that never clicked the confirmation link (typos, bots, people who
+  // changed their mind) were never mailed anything but the confirmation, so
+  // there is no reason to keep their address.
+  async purgeUnconfirmed(olderThanDays: number): Promise<number> {
+    const cutoff = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000);
+    const { count } = await this.prisma.newsletterSubscriber.deleteMany({
+      where: {
+        confirmedAt: null,
+        unsubscribedAt: null,
+        suppressedAt: null,
+        createdAt: { lt: cutoff },
+        deliveries: { none: {} },
+      },
+    });
+    return count;
   }
 }

@@ -8,6 +8,7 @@ import {
 import {
   Block,
   CardBlock,
+  ColumnsBlock,
   FooterBlock,
   HeaderBlock,
   LayoutSettings,
@@ -86,49 +87,60 @@ function heading(b: Block & { type: 'heading' }): string {
 
 function card(b: CardBlock): string {
   const bg = b.variant === 'white' ? '#ffffff' : '#F7F9FB';
-  const left: string[] = [];
-  if (b.imageUrl) {
-    left.push(
-      `<div style="margin-bottom:10px;">${link(b.imageLinkUrl, img(b.imageUrl, b.imageAlt, b.imageWidth))}</div>`,
-    );
-  }
-  if (b.title) {
-    left.push(
-      `<p style="margin:0 0 14px 0;${FONT}font-size:15px;font-weight:bold;line-height:19px;color:${INK};">${e(b.title)}</p>`,
-    );
-  }
-  if (b.linkText) {
-    left.push(
-      link(
+  const top = b.imagePosition === 'top';
+
+  const image = b.imageUrl
+    ? `<div style="margin-bottom:10px;">${link(b.imageLinkUrl, img(b.imageUrl, b.imageAlt, b.imageWidth))}</div>`
+    : '';
+  const title = b.title
+    ? `<p style="margin:0 0 ${top ? 8 : 14}px 0;${FONT}font-size:15px;font-weight:bold;line-height:19px;color:${INK};">${e(b.title)}</p>`
+    : '';
+  const more = b.linkText
+    ? link(
         b.linkUrl,
         `${e(b.linkText)} &rarr;`,
         `${FONT}font-size:13px;font-weight:bold;color:${ACCENT};text-decoration:none;white-space:nowrap;`,
-      ),
-    );
-  }
-  if (b.badgeImageUrl) {
-    left.push(
-      `<div style="margin-top:12px;">${link(b.badgeLinkUrl, img(b.badgeImageUrl, b.badgeImageAlt, 100))}</div>`,
+      )
+    : '';
+  const badge = b.badgeImageUrl
+    ? `<div style="margin-top:12px;">${link(b.badgeLinkUrl, img(b.badgeImageUrl, b.badgeImageAlt, 100))}</div>`
+    : '';
+  const description = b.description
+    ? `<p style="margin:0 0 12px 0;${FONT}font-size:13px;line-height:20px;color:${MUTED};">${e(b.description)}</p>`
+    : '';
+  const tagList = b.tags
+    .map(
+      (tag) =>
+        `<span style="color:${ACCENT};font-weight:bold;font-size:11px;letter-spacing:0.2px;">${e(tag.toUpperCase())}</span>`,
+    )
+    .join(' <span style="color:#c7cdd6;">|</span> ');
+  const tags = tagList
+    ? `<p style="margin:0;${FONT}font-size:11px;line-height:20px;">${tagList}</p>`
+    : '';
+
+  const outer = `background-color:${bg};border:1px solid ${BORDER};border-radius:10px;`;
+
+  // Image on top: everything stacks in one column (good for a small picture
+  // above the text, or a card narrower than a left/right split can handle).
+  if (top) {
+    const stacked = [
+      image,
+      title,
+      description,
+      tags,
+      more ? `<div style="margin-top:12px;">${more}</div>` : '',
+      badge,
+    ]
+      .filter(Boolean)
+      .join('');
+    return row(
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="${outer}"><tr><td valign="top" style="padding:20px;">${stacked}</td></tr></table>`,
+      '0 32px 14px 32px',
     );
   }
 
-  const right: string[] = [];
-  if (b.description) {
-    right.push(
-      `<p style="margin:0 0 12px 0;${FONT}font-size:13px;line-height:20px;color:${MUTED};">${e(b.description)}</p>`,
-    );
-  }
-  if (b.tags.length > 0) {
-    const tags = b.tags
-      .map(
-        (tag) =>
-          `<span style="color:${ACCENT};font-weight:bold;font-size:11px;letter-spacing:0.2px;">${e(tag.toUpperCase())}</span>`,
-      )
-      .join(' <span style="color:#c7cdd6;">|</span> ');
-    right.push(
-      `<p style="margin:0;${FONT}font-size:11px;line-height:20px;">${tags}</p>`,
-    );
-  }
+  const left = [image, title, more, badge].filter(Boolean);
+  const right = [description, tags].filter(Boolean);
 
   const leftCell = left.length
     ? `<td width="150" valign="top" style="padding:20px 10px 20px 20px;">${left.join('')}</td>`
@@ -136,7 +148,7 @@ function card(b: CardBlock): string {
   const rightCell = `<td valign="top" style="padding:20px 20px 20px ${left.length ? '10px' : '20px'};${left.length ? `border-left:1px solid ${BORDER};` : ''}">${right.join('')}</td>`;
 
   return row(
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:${bg};border:1px solid ${BORDER};border-radius:10px;"><tr>${leftCell}${rightCell}</tr></table>`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="${outer}"><tr>${leftCell}${rightCell}</tr></table>`,
     '0 32px 14px 32px',
   );
 }
@@ -241,6 +253,49 @@ ${offices}
 </td></tr>\n`;
 }
 
+function columns(b: ColumnsBlock): string {
+  if (b.items.length === 0) return '';
+  const width = Math.floor(100 / b.items.length);
+  const cells = b.items
+    .map((item) => {
+      const parts: string[] = [];
+      if (item.imageUrl) {
+        const image = img(item.imageUrl, item.imageAlt, b.imageWidth);
+        parts.push(
+          `<div style="margin-bottom:10px;${b.align === 'center' ? 'margin-left:auto;margin-right:auto;' : ''}width:${b.imageWidth}px;max-width:100%;">${link(item.imageLinkUrl, image)}</div>`,
+        );
+      }
+      if (item.title) {
+        parts.push(
+          `<p style="margin:0 0 6px 0;${FONT}font-size:15px;font-weight:bold;line-height:19px;color:${INK};">${e(item.title)}</p>`,
+        );
+      }
+      if (item.text) {
+        parts.push(
+          `<p style="margin:0 0 8px 0;${FONT}font-size:13px;line-height:20px;color:${MUTED};">${e(item.text)}</p>`,
+        );
+      }
+      if (item.linkText) {
+        parts.push(
+          link(
+            item.linkUrl,
+            `${e(item.linkText)} &rarr;`,
+            `${FONT}font-size:13px;font-weight:bold;color:${ACCENT};text-decoration:none;`,
+          ),
+        );
+      }
+      return `<td class="col" width="${width}%" valign="top" align="${b.align}" style="padding:0 8px 12px 8px;text-align:${b.align};">${parts.join('')}</td>`;
+    })
+    .join('');
+
+  // The outer padding is 8px less than a normal row so the columns' own side
+  // padding lines their content up with the rest of the layout.
+  return row(
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>${cells}</tr></table>`,
+    '8px 24px 8px 24px',
+  );
+}
+
 function renderBlock(b: Block): string {
   switch (b.type) {
     case 'header':
@@ -261,9 +316,11 @@ function renderBlock(b: Block): string {
     case 'image':
       if (!b.imageUrl && !b.title) return '';
       return row(
-        `${b.title ? `<p style="margin:0 0 18px 0;${FONT}font-size:20px;font-weight:bold;color:${INK};text-align:left;">${e(b.title)}</p>` : ''}${b.imageUrl ? `<div align="center">${link(b.linkUrl, img(b.imageUrl, b.alt, b.maxWidth, 'margin:0 auto;'))}</div>` : ''}`,
+        `${b.title ? `<p style="margin:0 0 18px 0;${FONT}font-size:20px;font-weight:bold;color:${INK};text-align:left;">${e(b.title)}</p>` : ''}${b.imageUrl ? `<div align="${b.align}">${link(b.linkUrl, img(b.imageUrl, b.alt, b.maxWidth, b.align === 'center' ? 'margin:0 auto;' : b.align === 'right' ? 'margin:0 0 0 auto;' : ''))}</div>` : ''}`,
         '24px 32px',
       );
+    case 'columns':
+      return columns(b);
     case 'button': {
       if (!b.text || !b.url) return '';
       const color = b.color ?? ACCENT;
@@ -315,6 +372,19 @@ function plainTextOf(b: Block): string {
         .join('\n');
     case 'image':
       return [b.title, b.alt, b.linkUrl].filter(Boolean).join('\n');
+    case 'columns':
+      return b.items
+        .map((item) =>
+          [
+            item.title,
+            item.text,
+            item.linkUrl && `${item.linkText ?? 'Learn more'}: ${item.linkUrl}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        )
+        .filter((part) => part !== '')
+        .join('\n\n');
     case 'button':
       return b.text && b.url ? `${b.text}: ${b.url}` : '';
     case 'divider':
@@ -369,6 +439,7 @@ You are receiving this email because you subscribed to our newsletter.<br>
   @media only screen and (max-width: 620px) {
     .email-container { width: 100% !important; }
     .pad-mobile { padding-left: 16px !important; padding-right: 16px !important; }
+    .col { display: block !important; width: 100% !important; padding: 0 0 16px 0 !important; text-align: center !important; }
   }
 </style>
 </head>

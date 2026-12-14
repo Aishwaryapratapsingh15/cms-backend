@@ -10,6 +10,7 @@ export const BLOCK_TYPES = [
   'card',
   'stats',
   'image',
+  'columns',
   'button',
   'divider',
   'spacer',
@@ -51,6 +52,9 @@ export interface CardBlock extends BlockBase {
   imageAlt?: string;
   imageWidth: number;
   imageLinkUrl?: string;
+  // 'left': image + title in a narrow left column, text on the right.
+  // 'top': a single column with the image above everything.
+  imagePosition: 'left' | 'top';
   title?: string;
   linkText?: string;
   linkUrl?: string;
@@ -87,6 +91,27 @@ export interface ImageBlock extends BlockBase {
   linkUrl?: string;
   title?: string;
   maxWidth: number;
+  align: 'left' | 'center' | 'right';
+}
+
+export interface ColumnItem {
+  imageUrl?: string;
+  imageAlt?: string;
+  imageLinkUrl?: string;
+  title?: string;
+  text?: string;
+  linkText?: string;
+  linkUrl?: string;
+}
+
+// 2-4 side-by-side columns, each an optional image with a title, text and link.
+// Stacks into one column on narrow screens.
+export interface ColumnsBlock extends BlockBase {
+  type: 'columns';
+  items: ColumnItem[];
+  // Max width of each image in px (it never exceeds its column).
+  imageWidth: number;
+  align: 'left' | 'center';
 }
 
 export interface ButtonBlock extends BlockBase {
@@ -138,6 +163,7 @@ export type Block =
   | CardBlock
   | StatsBlock
   | ImageBlock
+  | ColumnsBlock
   | ButtonBlock
   | DividerBlock
   | SpacerBlock

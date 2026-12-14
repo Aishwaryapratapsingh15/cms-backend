@@ -348,6 +348,37 @@ describe('CampaignsService', () => {
     });
   });
 
+  describe('refusing a layout that cannot render', () => {
+    const broken = () =>
+      mailer.render.mockImplementation(() => {
+        throw new BadRequestException(
+          'blocks[0].imageUrl must be an https:// image URL.',
+        );
+      });
+
+    it('send returns a clear 400 before anything is queued', async () => {
+      prisma.newsletterCampaign.findUnique.mockResolvedValue(campaign('DRAFT'));
+      broken();
+
+      await expect(service.send('c1')).rejects.toThrow(
+        /email layout is invalid: blocks\[0\]\.imageUrl/,
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('schedule does too', async () => {
+      prisma.newsletterCampaign.findUnique.mockResolvedValue(campaign('DRAFT'));
+      broken();
+
+      await expect(
+        service.schedule('c1', {
+          scheduledAt: new Date(Date.now() + 3_600_000).toISOString(),
+        }),
+      ).rejects.toThrow(/email layout is invalid/);
+      expect(prisma.newsletterCampaign.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('schedule', () => {
     it('rejects a time in the past', async () => {
       await expect(

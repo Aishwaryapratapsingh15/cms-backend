@@ -170,6 +170,106 @@ describe('renderBlocks', () => {
     expect(html).toContain('href="https://x.test"');
   });
 
+  it('puts a card image on top in a single column when asked, left/right otherwise', () => {
+    const base = {
+      type: 'card',
+      title: 'T',
+      description: 'D',
+      imageUrl: 'https://cdn.test/i.png',
+    };
+    const side = render([base]).html;
+    const top = render([{ ...base, imagePosition: 'top' }]).html;
+
+    expect(side).toContain('width="150"');
+    expect(side).toContain('border-left');
+    expect(top).not.toContain('width="150"');
+    expect(top).not.toContain('border-left');
+    // Stacked order: image, then title, then description.
+    expect(top.indexOf('i.png')).toBeLessThan(top.indexOf('>T</p>'));
+    expect(top.indexOf('>T</p>')).toBeLessThan(top.indexOf('>D</p>'));
+  });
+
+  it('lays images out side by side as columns, one cell per item', () => {
+    const { html, text } = render([
+      {
+        type: 'columns',
+        imageWidth: 90,
+        items: [
+          {
+            imageUrl: 'https://cdn.test/a.png',
+            imageAlt: 'A',
+            title: 'First',
+            text: 'one',
+          },
+          {
+            imageUrl: 'https://cdn.test/b.png',
+            imageAlt: 'B',
+            title: 'Second',
+            linkText: 'More',
+            linkUrl: 'https://x.test/b',
+          },
+          { imageUrl: 'https://cdn.test/c.png', imageAlt: 'C', title: 'Third' },
+        ],
+      },
+    ]);
+
+    expect(html.match(/<td class="col" width="33%"/g)).toHaveLength(3);
+    // All three in one table row, in order.
+    const row = html.slice(
+      html.indexOf('class="col"'),
+      html.lastIndexOf('</tr>'),
+    );
+    expect(row.indexOf('a.png')).toBeLessThan(row.indexOf('b.png'));
+    expect(row.indexOf('b.png')).toBeLessThan(row.indexOf('c.png'));
+    expect(html).toContain('width:90px');
+    expect(html).toContain('href="https://x.test/b"');
+    expect(text).toContain('First');
+    expect(text).toContain('More: https://x.test/b');
+  });
+
+  it('renders nothing for an empty columns block and escapes its text', () => {
+    expect(render([{ type: 'columns', items: [{}] }]).html).not.toContain(
+      'class="col"',
+    );
+    const { html } = render([
+      {
+        type: 'columns',
+        items: [{ title: '<script>x</script>', text: '"<b>"' }],
+      },
+    ]);
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;');
+  });
+
+  it('aligns an image block left, centre or right and respects a small width', () => {
+    const left = render([
+      {
+        type: 'image',
+        imageUrl: 'https://cdn.test/a.png',
+        maxWidth: 120,
+        align: 'left',
+      },
+    ]).html;
+    const right = render([
+      {
+        type: 'image',
+        imageUrl: 'https://cdn.test/a.png',
+        maxWidth: 120,
+        align: 'right',
+      },
+    ]).html;
+    const centre = render([
+      { type: 'image', imageUrl: 'https://cdn.test/a.png', maxWidth: 120 },
+    ]).html;
+
+    expect(left).toContain('<div align="left">');
+    expect(left).toContain('width:120px');
+    expect(right).toContain('<div align="right">');
+    expect(right).toContain('margin:0 0 0 auto');
+    expect(centre).toContain('<div align="center">');
+    expect(centre).toContain('margin:0 auto');
+  });
+
   it('puts the preheader and escaped subject in place', () => {
     const { html } = render([]);
 

@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CampaignMailer } from './campaign-mailer.service';
 import { CampaignsService } from './campaigns.service';
 import type { RenderedCampaign } from './campaign-template.util';
-import { PermanentMailError } from './mail/mail.service';
+import { PermanentMailError, SystemicMailError } from './mail/mail.service';
 import { inactiveReason } from './subscriber-state.util';
 
 const MAX_ATTEMPTS = 3;
@@ -15,6 +15,26 @@ const CONCURRENCY = 5;
 // A claimed row not finished within this long means its worker died mid-send.
 const STALE_CLAIM_MS = 10 * 60 * 1000;
 const MAX_ERROR_LENGTH = 500;
+
+type Outcome = 'sent' | 'skipped' | 'failed' | 'systemic';
+
+// What one batch needs to know about its campaigns and recipients.
+interface BatchContext {
+  rendered: Map<string, RenderedCampaign>;
+  // Campaigns whose stored layout no longer renders: their rows fail with this.
+  renderErrors: Map<string, string>;
+  subjectById: Map<string, string>;
+  subscriberById: Map<
+    string,
+    {
+      id: string;
+      unsubscribeToken: string;
+      unsubscribedAt: Date | null;
+      confirmedAt: Date | null;
+      suppressedAt: Date | null;
+    }
+  >;
+}
 
 interface ClaimedDelivery {
   id: string;
@@ -169,49 +189,103 @@ export class CampaignSender {
       }),
     ]);
 
-    // Rendered once per campaign, not once per recipient.
-    const rendered = new Map<string, RenderedCampaign>(
-      campaigns.map((c) => [c.id, this.mailer.render(c)]),
-    );
-    const subjectById = new Map(campaigns.map((c) => [c.id, c.subject]));
-    const subscriberById = new Map(subscribers.map((s) => [s.id, s]));
+    // Rendered once per campaign, not once per recipient. A layout that stopped
+    // validating must fail only that campaign's rows: rendering already happened
+    // after the rows were claimed, so throwing here would strand every claimed
+    // row (and any other campaign sharing the batch) until the stale-claim sweep,
+    // forever.
+    const rendered = new Map<string, RenderedCampaign>();
+    const renderErrors = new Map<string, string>();
+    for (const campaign of campaigns) {
+      try {
+        rendered.set(campaign.id, this.mailer.render(campaign));
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        renderErrors.set(
+          campaign.id,
+          `Email layout is invalid: ${reason}`.slice(0, MAX_ERROR_LENGTH),
+        );
+        this.logError(`Campaign ${campaign.id} cannot be rendered`, error);
+      }
+    }
+    const context: BatchContext = {
+      rendered,
+      renderErrors,
+      subjectById: new Map(campaigns.map((c) => [c.id, c.subject])),
+      subscriberById: new Map(subscribers.map((s) => [s.id, s])),
+    };
 
     let sent = 0;
     for (let i = 0; i < claimed.length; i += CONCURRENCY) {
       const chunk = claimed.slice(i, i + CONCURRENCY);
-      const results = await Promise.all(
-        chunk.map((delivery) =>
-          this.deliverOne(delivery, rendered, subjectById, subscriberById),
-        ),
+      const outcomes = await Promise.all(
+        chunk.map((delivery) => this.deliverOne(delivery, context)),
       );
-      sent += results.filter(Boolean).length;
+      sent += outcomes.filter((outcome) => outcome === 'sent').length;
+
+      const remaining = claimed.slice(i + CONCURRENCY).map((d) => d.id);
+      if (remaining.length === 0) {
+        break;
+      }
+
+      // Login/connection trouble: hammering on would only fail (or, with a hung
+      // server, stall for minutes per mail). Hand the rest back untouched.
+      if (outcomes.includes('systemic')) {
+        await this.releaseUnprocessed(remaining);
+        this.logger.warn(
+          `Email provider problem; paused after ${i + chunk.length} of ${claimed.length} and released the rest to retry next tick.`,
+        );
+        break;
+      }
+
+      // The rest of a big batch waits its turn while earlier chunks send, so
+      // keep its claim fresh; otherwise another instance's stale-claim sweep
+      // could take rows that are merely queued behind a slow chunk.
+      await this.prisma.newsletterDelivery.updateMany({
+        where: { id: { in: remaining }, status: DeliveryStatus.SENDING },
+        data: { claimedAt: new Date() },
+      });
     }
 
     this.logger.log(`Processed ${claimed.length} delivery(ies), ${sent} sent.`);
   }
 
-  // Resolves true only when the mail was actually sent.
+  // Hands claimed-but-untouched rows back as if never claimed (the claim's
+  // attempt is not counted).
+  private async releaseUnprocessed(ids: string[]): Promise<void> {
+    try {
+      await this.prisma.newsletterDelivery.updateMany({
+        where: { id: { in: ids }, status: DeliveryStatus.SENDING },
+        data: {
+          status: DeliveryStatus.PENDING,
+          claimedAt: null,
+          attempts: { decrement: 1 },
+        },
+      });
+    } catch (error) {
+      // Left as SENDING; reclaimStaleClaims() will requeue them.
+      this.logError('Releasing unprocessed deliveries failed', error);
+    }
+  }
+
   private async deliverOne(
     delivery: ClaimedDelivery,
-    rendered: Map<string, RenderedCampaign>,
-    subjectById: Map<string, string>,
-    subscriberById: Map<
-      string,
-      {
-        id: string;
-        unsubscribeToken: string;
-        unsubscribedAt: Date | null;
-        confirmedAt: Date | null;
-        suppressedAt: Date | null;
-      }
-    >,
-  ): Promise<boolean> {
+    context: BatchContext,
+  ): Promise<Outcome> {
     try {
+      const layoutError = context.renderErrors.get(delivery.campaignId);
+      if (layoutError) {
+        await this.finish(delivery.id, DeliveryStatus.FAILED, {
+          error: layoutError,
+        });
+        return 'failed';
+      }
+
       const subscriber = delivery.subscriberId
-        ? subscriberById.get(delivery.subscriberId)
+        ? context.subscriberById.get(delivery.subscriberId)
         : undefined;
-      const body = rendered.get(delivery.campaignId);
-      const subject = subjectById.get(delivery.campaignId);
+      const body = context.rendered.get(delivery.campaignId);
+      const subject = context.subjectById.get(delivery.campaignId);
 
       // Re-checked at send time: someone may have unsubscribed, bounced (or been
       // deleted) after the campaign was queued, and must not get this mail.
@@ -222,7 +296,7 @@ export class CampaignSender {
         await this.finish(delivery.id, DeliveryStatus.SKIPPED, {
           error: skipReason ?? 'Subscriber removed',
         });
-        return false;
+        return 'skipped';
       }
 
       await this.mailer.deliver({
@@ -235,45 +309,65 @@ export class CampaignSender {
       await this.finish(delivery.id, DeliveryStatus.SENT, {
         sentAt: new Date(),
       });
-      return true;
+      return 'sent';
     } catch (error) {
-      await this.handleFailure(delivery, error);
-      return false;
+      return this.handleFailure(delivery, error);
     }
   }
 
   private async handleFailure(
     delivery: ClaimedDelivery,
     error: unknown,
-  ): Promise<void> {
+  ): Promise<Outcome> {
     const message = (
       error instanceof Error ? error.message : String(error)
     ).slice(0, MAX_ERROR_LENGTH);
+    const systemic = error instanceof SystemicMailError;
     const giveUp =
-      error instanceof PermanentMailError || delivery.attempts >= MAX_ATTEMPTS;
+      !systemic &&
+      (error instanceof PermanentMailError ||
+        delivery.attempts >= MAX_ATTEMPTS);
 
     try {
       if (giveUp) {
         await this.finish(delivery.id, DeliveryStatus.FAILED, {
           error: message,
         });
-      } else {
-        // Back to the queue; the next tick tries again.
-        await this.prisma.newsletterDelivery.update({
-          where: { id: delivery.id },
-          data: {
-            status: DeliveryStatus.PENDING,
-            claimedAt: null,
-            error: message,
-          },
-        });
+        return 'failed';
       }
+
+      // A campaign cancelled while this mail was in flight has nothing left to
+      // retry into: requeueing would leave the row PENDING forever.
+      const campaign = await this.prisma.newsletterCampaign.findUnique({
+        where: { id: delivery.campaignId },
+        select: { status: true },
+      });
+      if (campaign?.status !== CampaignStatus.SENDING) {
+        await this.finish(delivery.id, DeliveryStatus.SKIPPED, {
+          error: 'Campaign cancelled',
+        });
+        return 'skipped';
+      }
+
+      // Back to the queue; the next tick tries again. A systemic failure (bad
+      // login, provider down) is nobody's fault, so it doesn't use up an attempt.
+      await this.prisma.newsletterDelivery.update({
+        where: { id: delivery.id },
+        data: {
+          status: DeliveryStatus.PENDING,
+          claimedAt: null,
+          error: message,
+          ...(systemic && { attempts: { decrement: 1 } }),
+        },
+      });
+      return systemic ? 'systemic' : 'failed';
     } catch (dbError) {
       // Left as SENDING; reclaimStaleClaims() will requeue it.
       this.logError(
         `Recording failure for delivery ${delivery.id} failed`,
         dbError,
       );
+      return systemic ? 'systemic' : 'failed';
     }
   }
 

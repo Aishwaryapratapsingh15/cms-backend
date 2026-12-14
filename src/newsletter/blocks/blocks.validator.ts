@@ -210,6 +210,11 @@ function parseBlock(raw: unknown, index: number): Block {
         id,
         type: 'card',
         variant: r.oneOf('variant', ['light', 'white'] as const, 'light'),
+        imagePosition: r.oneOf(
+          'imagePosition',
+          ['left', 'top'] as const,
+          'left',
+        ),
         imageUrl: r.imageUrl('imageUrl'),
         imageAlt: r.text('imageAlt', 200),
         imageWidth: r.int('imageWidth', 16, 140, 34),
@@ -252,7 +257,27 @@ function parseBlock(raw: unknown, index: number): Block {
         alt: r.text('alt', 300),
         linkUrl: r.linkUrl('linkUrl'),
         title: r.text('title', 150),
-        maxWidth: r.int('maxWidth', 100, 536, 536),
+        maxWidth: r.int('maxWidth', 40, 536, 536),
+        align: r.oneOf('align', ['left', 'center', 'right'] as const, 'center'),
+      };
+    case 'columns':
+      return {
+        id,
+        type: 'columns',
+        items: r.filledList('items', 4).map((item, i) => {
+          const ir = new Reader(item, `${path}.items[${i}]`);
+          return {
+            imageUrl: ir.imageUrl('imageUrl'),
+            imageAlt: ir.text('imageAlt', 200),
+            imageLinkUrl: ir.linkUrl('imageLinkUrl'),
+            title: ir.text('title', 150),
+            text: ir.text('text', 600),
+            linkText: ir.text('linkText', 60),
+            linkUrl: ir.linkUrl('linkUrl'),
+          };
+        }),
+        imageWidth: r.int('imageWidth', 40, 280, 120),
+        align: r.oneOf('align', ['left', 'center'] as const, 'center'),
       };
     case 'button':
       return {

@@ -4,14 +4,18 @@ import { Test } from '@nestjs/testing';
 import { CampaignSender } from './campaign-sender.service';
 import { CampaignMailer } from './campaign-mailer.service';
 import { CampaignsService } from './campaigns.service';
-import { PermanentMailError } from './mail/mail.service';
+import { PermanentMailError, SystemicMailError } from './mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 describe('CampaignSender', () => {
   let sender: CampaignSender;
   let prisma: {
     $queryRaw: jest.Mock;
-    newsletterCampaign: { findMany: jest.Mock; updateMany: jest.Mock };
+    newsletterCampaign: {
+      findMany: jest.Mock;
+      updateMany: jest.Mock;
+      findUnique: jest.Mock;
+    };
     newsletterSubscriber: { findMany: jest.Mock };
     newsletterDelivery: { updateMany: jest.Mock; update: jest.Mock };
   };
@@ -55,6 +59,7 @@ describe('CampaignSender', () => {
             { id: 'c1', subject: 'Hello', preheader: null, content: 'Body' },
           ]),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn().mockResolvedValue({ status: 'SENDING' }),
       },
       newsletterSubscriber: {
         findMany: jest.fn().mockResolvedValue([subscriber()]),
@@ -206,6 +211,132 @@ describe('CampaignSender', () => {
       await sender.tick();
 
       expect(mailer.deliver).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('failure handling', () => {
+    const twoCampaigns = () => {
+      prisma.newsletterCampaign.findMany.mockResolvedValue([
+        { id: 'c1', subject: 'Broken', preheader: null, content: 'x' },
+        { id: 'c2', subject: 'Fine', preheader: null, content: 'y' },
+      ]);
+      prisma.newsletterSubscriber.findMany.mockResolvedValue([
+        subscriber(),
+        subscriber({ id: 's2', unsubscribeToken: 'tok2' }),
+      ]);
+    };
+
+    it('fails only the rows of a campaign whose layout no longer renders, and still sends the rest', async () => {
+      twoCampaigns();
+      claim([
+        delivery({ id: 'd1', campaignId: 'c1' }),
+        delivery({
+          id: 'd2',
+          campaignId: 'c2',
+          subscriberId: 's2',
+          email: 'b@example.com',
+        }),
+      ]);
+      mailer.render.mockImplementation((c: { id: string }) => {
+        if (c.id === 'c1')
+          throw new Error('blocks[0].imageUrl must be an https:// image URL.');
+        return { html: 'h', text: 't' };
+      });
+
+      await expect(sender.tick()).resolves.toBeUndefined();
+
+      expect(prisma.newsletterDelivery.update).toHaveBeenCalledWith({
+        where: { id: 'd1' },
+        data: expect.objectContaining({
+          status: 'FAILED',
+          error: expect.stringContaining('Email layout is invalid'),
+        }),
+      });
+      expect(mailer.deliver).toHaveBeenCalledTimes(1);
+      expect(mailer.deliver).toHaveBeenCalledWith(
+        expect.objectContaining({ to: 'b@example.com' }),
+      );
+      // The sweep that closes finished campaigns still ran.
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+    });
+
+    it('a provider/login problem does not use up the attempt, and pauses the batch', async () => {
+      const rows = Array.from({ length: 12 }, (_, i) =>
+        delivery({
+          id: `d${i}`,
+          subscriberId: 's1',
+          email: `u${i}@example.com`,
+          attempts: 3,
+        }),
+      );
+      claim(rows);
+      mailer.deliver.mockRejectedValue(
+        new SystemicMailError('535 bad credentials'),
+      );
+
+      await sender.tick();
+
+      // Only the first chunk was attempted; the other rows were handed back.
+      expect(mailer.deliver.mock.calls.length).toBeLessThanOrEqual(5);
+      const requeue = prisma.newsletterDelivery.update.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(requeue.data).toMatchObject({
+        status: 'PENDING',
+        error: '535 bad credentials',
+        attempts: { decrement: 1 },
+      });
+      expect(prisma.newsletterDelivery.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: rows.slice(5).map((r) => r.id) },
+          status: 'SENDING',
+        },
+        data: {
+          status: 'PENDING',
+          claimedAt: null,
+          attempts: { decrement: 1 },
+        },
+      });
+      // Nothing was marked FAILED, even though attempts was already at the maximum.
+      const statuses = prisma.newsletterDelivery.update.mock.calls.map(
+        (c: [{ data: { status: string } }]) => c[0].data.status,
+      );
+      expect(statuses).not.toContain('FAILED');
+    });
+
+    it('keeps the rest of a long batch claimed while earlier chunks send', async () => {
+      const rows = Array.from({ length: 12 }, (_, i) =>
+        delivery({
+          id: `d${i}`,
+          subscriberId: 's1',
+          email: `u${i}@example.com`,
+        }),
+      );
+      claim(rows);
+
+      await sender.tick();
+
+      const refreshes = prisma.newsletterDelivery.updateMany.mock.calls.filter(
+        (c: [{ data: { claimedAt?: Date } }]) =>
+          c[0].data.claimedAt instanceof Date,
+      );
+      expect(refreshes).toHaveLength(2);
+      expect(refreshes[0][0].where.id.in).toHaveLength(7);
+    });
+
+    it('does not requeue a mail that failed after its campaign was cancelled', async () => {
+      claim([delivery({ attempts: 1 })]);
+      mailer.deliver.mockRejectedValue(new Error('ETIMEDOUT'));
+      prisma.newsletterCampaign.findUnique.mockResolvedValue({
+        status: 'CANCELLED',
+      });
+
+      await sender.tick();
+
+      expect(lastStatusUpdate().data).toMatchObject({
+        status: 'SKIPPED',
+        error: 'Campaign cancelled',
+      });
     });
   });
 

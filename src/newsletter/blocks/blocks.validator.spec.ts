@@ -165,6 +165,36 @@ describe('parseBlocks', () => {
       ).toThrow(/socials\[0\]\.url/);
     });
 
+    it('limits columns to four, drops blank ones and validates their URLs', () => {
+      const [block] = parseBlocks([
+        { type: 'columns', items: [{}, { title: 'A' }, { title: 'B' }] },
+      ]);
+      expect(block).toHaveProperty('items', [
+        expect.objectContaining({ title: 'A' }),
+        expect.objectContaining({ title: 'B' }),
+      ]);
+      expect(block).toMatchObject({ imageWidth: 120, align: 'center' });
+
+      expect(() =>
+        parseBlocks([
+          { type: 'columns', items: Array(5).fill({ title: 'x' }) },
+        ]),
+      ).toThrow(/items can have at most 4/);
+      expect(() =>
+        parseBlocks([
+          { type: 'columns', items: [{ imageUrl: 'http://a.test/x.png' }] },
+        ]),
+      ).toThrow(/items\[0\]\.imageUrl/);
+    });
+
+    it('defaults image alignment to centre and allows small widths', () => {
+      const [image] = parseBlocks([{ type: 'image', maxWidth: 10 }]);
+      expect(image).toMatchObject({ align: 'center', maxWidth: 40 });
+      expect(() => parseBlocks([{ type: 'image', align: 'diagonal' }])).toThrow(
+        /align/,
+      );
+    });
+
     it('drops empty tags and caps their length', () => {
       const [card] = parseBlocks([
         { type: 'card', tags: ['AI', '  ', ' RAG '] },

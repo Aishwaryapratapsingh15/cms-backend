@@ -72,6 +72,7 @@ export class BlogAnnouncer {
   }): Promise<void> {
     // The claim: only one instance wins, so a post is announced exactly once.
     // Re-checking status/flag here covers an unpublish or untick in between.
+    const claimedAt = new Date();
     const { count } = await this.prisma.blog.updateMany({
       where: {
         id: blog.id,
@@ -80,7 +81,7 @@ export class BlogAnnouncer {
         notifySubscribers: true,
         subscribersNotifiedAt: null,
       },
-      data: { subscribersNotifiedAt: new Date() },
+      data: { subscribersNotifiedAt: claimedAt },
     });
     if (count === 0) {
       return;
@@ -96,15 +97,26 @@ export class BlogAnnouncer {
       .replace(/\/+$/, '');
     const link = `${site}/blog/${blog.slug}`;
 
-    const campaign = await this.prisma.newsletterCampaign.create({
-      data: {
-        subject: blog.title,
-        preheader: truncate(summary, PREHEADER_LENGTH) || null,
-        content: `# ${blog.title}\n\n${summary}\n\n[Read the full article](${link})`,
-        createdById: blog.authorId,
-      },
-      select: { id: true },
-    });
+    let campaign: { id: string };
+    try {
+      campaign = await this.prisma.newsletterCampaign.create({
+        data: {
+          subject: blog.title,
+          preheader: truncate(summary, PREHEADER_LENGTH) || null,
+          content: `# ${blog.title}\n\n${summary}\n\n[Read the full article](${link})`,
+          createdById: blog.authorId,
+        },
+        select: { id: true },
+      });
+    } catch (error) {
+      // Nothing was sent or even drafted, so give the post back: otherwise one
+      // database hiccup means it is never announced and never retried.
+      await this.prisma.blog.updateMany({
+        where: { id: blog.id, subscribersNotifiedAt: claimedAt },
+        data: { subscribersNotifiedAt: null },
+      });
+      throw error;
+    }
 
     try {
       const queued = await this.campaigns.startSending(campaign.id, 'DRAFT');

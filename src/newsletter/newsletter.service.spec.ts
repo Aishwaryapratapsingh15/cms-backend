@@ -15,8 +15,11 @@ describe('NewsletterService', () => {
       create: jest.Mock;
       update: jest.Mock;
       updateMany: jest.Mock;
+      deleteMany: jest.Mock;
       delete: jest.Mock;
     };
+    $transaction: jest.Mock;
+    $executeRaw: jest.Mock;
   };
   let mailer: { isReady: jest.Mock; sendConfirmation: jest.Mock };
 
@@ -29,8 +32,11 @@ describe('NewsletterService', () => {
         create: jest.fn(),
         update: jest.fn(),
         updateMany: jest.fn(),
+        deleteMany: jest.fn(),
         delete: jest.fn(),
       },
+      $executeRaw: jest.fn().mockResolvedValue(0),
+      $transaction: jest.fn((cb: (tx: unknown) => unknown) => cb(prisma)),
     };
     mailer = {
       isReady: jest.fn().mockReturnValue(true),
@@ -410,14 +416,18 @@ describe('NewsletterService', () => {
   });
 
   describe('remove', () => {
-    it('deletes the subscriber', async () => {
+    it('deletes the subscriber and erases their address from the delivery history first', async () => {
       prisma.newsletterSubscriber.delete.mockResolvedValue({});
 
       await service.remove('sub-id');
 
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       expect(prisma.newsletterSubscriber.delete).toHaveBeenCalledWith({
         where: { id: 'sub-id' },
       });
+      expect(prisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        prisma.newsletterSubscriber.delete.mock.invocationCallOrder[0],
+      );
     });
 
     it('turns a missing row into NotFoundException', async () => {
@@ -429,6 +439,26 @@ describe('NewsletterService', () => {
       );
 
       await expect(service.remove('nope')).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('purgeUnconfirmed', () => {
+    it('removes only never-confirmed, never-mailed sign-ups older than the cutoff', async () => {
+      prisma.newsletterSubscriber.deleteMany.mockResolvedValue({ count: 4 });
+
+      const removed = await service.purgeUnconfirmed(30);
+
+      expect(removed).toBe(4);
+      const { where } = prisma.newsletterSubscriber.deleteMany.mock.calls[0][0];
+      expect(where).toMatchObject({
+        confirmedAt: null,
+        unsubscribedAt: null,
+        suppressedAt: null,
+        deliveries: { none: {} },
+      });
+      const cutoff = (where.createdAt.lt as Date).getTime();
+      expect(Date.now() - cutoff).toBeGreaterThan(29.9 * 24 * 3600 * 1000);
+      expect(Date.now() - cutoff).toBeLessThan(30.1 * 24 * 3600 * 1000);
     });
   });
 });

@@ -424,6 +424,22 @@ without being able to mail the list.
   the designer copies them into the campaign. `content` is `''` for block campaigns. Images are hosted URLs
   (Media), never inline base64 (Gmail/Outlook block or clip it). No per-recipient personalisation yet
   (subscribers only have an email address).
+- **Sender failure handling** (found in review, keep intact): a campaign whose stored layout no longer
+  renders fails only *its own* rows (`FAILED`, "Email layout is invalid: ..."); rendering happens after rows
+  are claimed, so it must never throw out of `processBatch`. `send`/`schedule` also render once up front and
+  return a 400 instead of queueing a broken layout. `MailService.classify` has three outcomes:
+  `SystemicMailError` (SMTP auth 530/534/535/538, 421, EAUTH/ECONNECTION/ETIMEDOUT/ENOTFOUND...: the
+  *provider/login* is the problem), `PermanentMailError` (other 5xx: this recipient) and plain retryable.
+  A systemic failure puts the row back to `PENDING` **without using an attempt**, pauses the rest of the
+  batch and releases it, so an outage or rotated password can't turn a whole list into `FAILED`. SMTP has
+  explicit timeouts (15s/15s/30s) and the rest of a batch has its `claimedAt` refreshed per chunk, so a slow
+  server can't make another instance's stale-claim sweep re-send rows. A mail that fails after its campaign
+  was cancelled becomes `SKIPPED`, not a forever-`PENDING` row.
+- **Erasure/retention**: deleting a subscriber also anonymises their rows in `newsletter_deliveries`
+  (`deleted-<id>@erased.invalid`, error cleared; rows and stats stay). A daily cron
+  (`purge-unconfirmed-subscribers`, 03:00) deletes sign-ups never confirmed within 30 days that have no
+  deliveries. `BlogAnnouncer` hands the post back (`subscribersNotifiedAt = null`) if creating its campaign
+  fails, so a DB blip doesn't lose the announcement.
 - Not built: bounce-provider-specific webhook adapters, per-link click reports, unsubscribe feedback.
 
 ## Working Conventions

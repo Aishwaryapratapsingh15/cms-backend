@@ -272,8 +272,9 @@ export class CampaignsService {
   }
 
   async send(id: string) {
-    await this.requireCampaign(id);
+    const campaign = await this.requireCampaign(id);
     this.mailer.assertReady();
+    this.assertRenders(campaign);
     await this.startSending(id, 'DRAFT');
     return this.findOne(id);
   }
@@ -284,8 +285,9 @@ export class CampaignsService {
       throw new BadRequestException('scheduledAt must be in the future.');
     }
 
-    await this.requireCampaign(id);
+    const campaign = await this.requireCampaign(id);
     this.mailer.assertReady();
+    this.assertRenders(campaign);
 
     const { count } = await this.prisma.newsletterCampaign.updateMany({
       where: { id, status: CampaignStatus.DRAFT },
@@ -406,6 +408,21 @@ export class CampaignsService {
           AND s."suppressedAt" IS NULL
         ON CONFLICT ("campaignId", "email") DO NOTHING`;
     });
+  }
+
+  // Find out now, with a clear 400, that a stored layout no longer renders,
+  // rather than after the whole list has been queued.
+  private assertRenders(campaign: Parameters<CampaignMailer['render']>[0]) {
+    try {
+      this.mailer.render(campaign);
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw new BadRequestException(
+          `The email layout is invalid: ${error.message}`,
+        );
+      }
+      throw error;
+    }
   }
 
   // Empty/absent blocks mean "not a designer campaign". Anything else is

@@ -112,4 +112,21 @@ describe('BlogAnnouncer', () => {
 
     expect(campaigns.startSending).toHaveBeenCalledWith('c2', 'DRAFT');
   });
+
+  it('gives the post back if its campaign could not be created, so it is retried', async () => {
+    prisma.newsletterCampaign.create.mockRejectedValue(new Error('db blip'));
+
+    await announcer.announcePublishedBlogs();
+
+    const claim = prisma.blog.updateMany.mock.calls[0][0];
+    const release = prisma.blog.updateMany.mock.calls[1][0];
+    expect(release).toEqual({
+      where: {
+        id: 'b1',
+        subscribersNotifiedAt: claim.data.subscribersNotifiedAt,
+      },
+      data: { subscribersNotifiedAt: null },
+    });
+    expect(campaigns.startSending).not.toHaveBeenCalled();
+  });
 });

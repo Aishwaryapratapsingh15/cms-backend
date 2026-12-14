@@ -1,5 +1,9 @@
 import { ConfigService } from '@nestjs/config';
-import { MailService, PermanentMailError } from './mail.service';
+import {
+  MailService,
+  PermanentMailError,
+  SystemicMailError,
+} from './mail.service';
 
 const sendMail = jest.fn();
 const createTransport = jest.fn().mockReturnValue({ sendMail });
@@ -139,6 +143,57 @@ describe('MailService', () => {
     sendMail.mockRejectedValueOnce(new Error('ETIMEDOUT'));
     await expect(service.send(mail)).rejects.not.toBeInstanceOf(
       PermanentMailError,
+    );
+  });
+
+  describe('error classification', () => {
+    const failWith = async (error: Record<string, unknown>) => {
+      sendMail.mockRejectedValue(Object.assign(new Error('boom'), error));
+      return build({ SMTP_HOST: 'h', MAIL_FROM: 'a@b.test' })
+        .send({ to: 'x@y.test', subject: 's', html: 'h', text: 't' })
+        .catch((e: Error) => e);
+    };
+
+    it('treats login and connection problems as systemic, not as the recipient failing', async () => {
+      for (const error of [
+        { code: 'EAUTH', responseCode: 535 },
+        { responseCode: 535 },
+        { responseCode: 530 },
+        { responseCode: 421 },
+        { code: 'ECONNECTION' },
+        { code: 'ETIMEDOUT' },
+        { code: 'ENOTFOUND' },
+        { code: 'ECONNREFUSED' },
+      ]) {
+        expect(await failWith(error)).toBeInstanceOf(SystemicMailError);
+      }
+    });
+
+    it('treats a recipient-level 5xx as permanent and a plain 4xx as retryable', async () => {
+      expect(await failWith({ responseCode: 550 })).toBeInstanceOf(
+        PermanentMailError,
+      );
+      const transient = await failWith({ responseCode: 451 });
+      expect(transient).not.toBeInstanceOf(PermanentMailError);
+      expect(transient).not.toBeInstanceOf(SystemicMailError);
+    });
+  });
+
+  it('sets explicit SMTP timeouts so a hung server cannot stall the send loop', async () => {
+    sendMail.mockResolvedValue({});
+    await build({ SMTP_HOST: 'h', MAIL_FROM: 'a@b.test' }).send({
+      to: 'x@y.test',
+      subject: 's',
+      html: 'h',
+      text: 't',
+    });
+
+    expect(createTransport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectionTimeout: expect.any(Number),
+        greetingTimeout: expect.any(Number),
+        socketTimeout: expect.any(Number),
+      }),
     );
   });
 });
