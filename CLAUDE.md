@@ -440,6 +440,14 @@ without being able to mail the list.
   (`purge-unconfirmed-subscribers`, 03:00) deletes sign-ups never confirmed within 30 days that have no
   deliveries. `BlogAnnouncer` hands the post back (`subscribersNotifiedAt = null`) if creating its campaign
   fails, so a DB blip doesn't lose the announcement.
+- **Fallback pages served by the API** (`NewsletterPagesController`, `newsletter-pages.util.ts`):
+  `GET /newsletter/confirm|unsubscribe?token=` show a small HTML "are you sure?" page and
+  `POST /newsletter/confirm-form|unsubscribe-form` (form-encoded) do the action. They exist because the
+  email links are `PUBLIC_SITE_URL + /newsletter/...`: if the website (cms-web) isn't deployed yet, or
+  `PUBLIC_SITE_URL` was set to the API address (`.../api/v1`, which happened in practice), those links
+  would otherwise be `Cannot GET`. Same rules as the website pages: a plain GET never acts (link scanners
+  open every URL), `no-store` + `Referrer-Policy: no-referrer`, no links/scripts on the page. The website
+  remains the preferred home; the JSON routes it uses are unchanged.
 - Not built: bounce-provider-specific webhook adapters, per-link click reports, unsubscribe feedback.
 
 ## Working Conventions

@@ -8,6 +8,7 @@ import { CampaignSender } from './campaign-sender.service';
 import { NewsletterScheduler } from './newsletter.scheduler';
 import { MailService } from './mail/mail.service';
 import { TemplatesController } from './templates.controller';
+import { NewsletterPagesController } from './newsletter-pages.controller';
 import { TemplatesService } from './templates.service';
 import { BlogAnnouncer } from './blog-announcer.service';
 import { NewsletterTrackingController } from './tracking.controller';
@@ -20,6 +21,7 @@ import { BounceWebhookGuard } from './bounce-webhook.guard';
     CampaignsController,
     NewsletterTrackingController,
     TemplatesController,
+    NewsletterPagesController,
   ],
   providers: [
     NewsletterService,
